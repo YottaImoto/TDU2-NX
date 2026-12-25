@@ -110,7 +110,7 @@ See [docs/building.md](docs/building.md) for the full build, shader precompilati
 
 ## Credits
 
-- **YottaImoto** — TDU2-NX port, internal engine reverse engineering, ARM64/NEON natives, render-rate/LOD/culling hooks, and Switch tuning.
+- **YottaImoto** — TDU2-NX port.
 - **ChanseyIsTheBest** — [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) and Switch optimization research.
 - **masterspike52 & contributors** — [reNut](https://github.com/masterspike52/reNut) Direct3D-level renderer.
 - **Tom Clay & Xenia team** — [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) and [Xenia](https://xenia.jp).
