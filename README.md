@@ -20,7 +20,7 @@
   - Frame-cap-aware dynamic world LOD (`g_edRender` `1.25–1.60`) and micro-object perspective screen-area culling (`tdu2_min_screen_size = 0.0065`, culling distant `<4.7 px` spheres beyond 25 m).
   - Tuned cubemap/shadow/grass/motion-vector budgets — all configurable via `tdu2.toml`.
 - **Stutter & streaming fixes:** `HostPathFile::ReadSync` range-cache priority fix (caches 64 KB `bigfile1.big` zone rereads in 192 MB RAM), `kFastPipelines = 16384` (cuts pipeline cache conflicts 150×), and pre-allocated 256 MB `deko3d` image pool.
-- **Unlocked 60 FPS support (1× normal physics):** switch seamlessly between `30 fps` and `60 fps` via `tdu2.toml` or live in-game (`L + R + Minus` -> Framerate).
+- **Unlocked 60 FPS support (1× normal physics):** switch seamlessly between `30 fps` and `60 fps` via `tdu2.toml` or live in-game (**`A + B + X + Y + L + R`** -> Framerate).
 - **Nintendo Switch button layout** enabled by default, with full right-stick camera support and clean handheld/docked scaling.
 
 ---
@@ -41,11 +41,14 @@ All measurements taken on real Nintendo Switch hardware (Mariko T210B01, 4-core 
 
 ## Installation (Nintendo Switch)
 
-1. Copy the staging directory to your Switch SD card so the layout looks like:
+1. Extract `TDU2-NX-1.0.0.zip` from [Releases](https://github.com/YottaImoto/TDU2-NX/releases) to the root of your Switch SD card, then copy your own extracted Xbox 360 game files into `game_root/` so the layout looks like:
    ```text
    sdmc:/switch/tdu2-nx/
    ├── tdu2-nx.nro
    ├── tdu2.toml
+   ├── deko3d_shaders.bin
+   ├── deko3d_shaders.bin.idx
+   ├── pipeline_list.bin
    └── game_root/
        ├── default.xex
        ├── TestDrive2_DLL.xex
@@ -64,7 +67,7 @@ All measurements taken on real Nintendo Switch hardware (Mariko T210B01, 4-core 
 All 281 optimized Switch defaults are compiled directly into `tdu2-nx.nro` (`app/katamari_switch_defaults.toml`), so `tdu2.toml` only needs user preferences:
 
 ```toml
-# "30" (recommended for stock / 1224 MHz handheld) or "60" (overclocked Switch / Switch 2)
+# "30" (recommended for stock / 1224 MHz handheld) or "60" (overclocked Switch)
 frame_cap = "30"
 
 # 1 = English
@@ -79,7 +82,7 @@ banjo_show_fps = false
 ```
 
 ### In-Game Menu
-Press **`L + R + Minus`** at any time during gameplay to adjust `frame_cap` (`30` / `40` / `45` / `60` / `Off`), resolution, controls, and FPS overlay live.
+Press **`A + B + X + Y + L + R`** at any time during gameplay to adjust `frame_cap` (`30` / `40` / `45` / `60` / `Off`), resolution, controls, and FPS overlay live.
 
 ### Internal TDU2 Graphics CVARs (Optional Overrides)
 All defaults below are baked into v1.0.0 and can be overridden in `tdu2.toml` (`1.0` / `1` / `0.0` restores Xbox 360 stock):
