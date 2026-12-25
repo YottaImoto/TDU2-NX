@@ -1,0 +1,60 @@
+# Test Drive Unlimited 2 for Nintendo Switch: player options. Every other setting is built into the NRO
+# (app/katamari_switch_defaults.toml). Delete this file and the game writes it again at the next start.
+
+# Samples per pixel of edge smoothing (MSAA): 1 (off, recommended for 30 fps), 2 or 4.
+msaa_level = 1
+
+# Frame rate cap: "30" (TDU2 native Xbox 360 target) or "Off".
+frame_cap = "30"
+
+# Language: 1 = English, 2 = Japanese, 3 = German, 4 = French, 5 = Spanish, 6 = Italian, 11 = Russian (or "System").
+user_language = 1
+
+# Face buttons by position, as on an Xbox pad (bottom = A). false = Switch letter layout (default for TDU2-NX).
+input_xbox_layout = false
+
+# Right stick as analog throttle (off by default so right stick rotates camera in houses & free-roam).
+input_right_stick_throttle = false
+
+# Single Joy-Cons held sideways (disabled by default for TDU2 racing controls).
+input_joycon_sideways = false
+input_joycon_sideways_stick = false
+
+# Button mapping for each player: the Switch buttons that press each Xbox button. Empty = default.
+# Buttons: A B X Y L R ZL ZR PLUS MINUS LSTICK RSTICK UP DOWN LEFT RIGHT SL SR NONE. Example: a = "B, ZR"
+
+[input_p1]
+a = ""
+b = ""
+x = ""
+y = ""
+lb = ""
+rb = ""
+lt = ""
+rt = ""
+start = ""
+back = ""
+ls = ""
+rs = ""
+up = ""
+down = ""
+left = ""
+right = ""
+
+[input_p2]
+a = ""
+b = ""
+x = ""
+y = ""
+lb = ""
+rb = ""
+lt = ""
+rt = ""
+start = ""
+back = ""
+ls = ""
+rs = ""
+up = ""
+down = ""
+left = ""
+right = ""

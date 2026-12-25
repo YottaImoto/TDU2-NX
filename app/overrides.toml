@@ -1,0 +1,5 @@
+# tdu2-nx: function boundaries and jump-table overrides for Default.xex (0x82000000).
+
+[functions]
+# Tail byte-copy entry of LIBCMT memcpy (branched to from 0x82022C4C: b 0x82022BFC).
+"0x82022BFC" = { }

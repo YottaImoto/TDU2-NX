@@ -1,0 +1,18 @@
+[project]
+sdk_version = "0.10.0"
+name = "renut"
+
+[entrypoint]
+file_path = "assets/default.xex"
+out_directory_path = "generated"
+includes = [
+    "renut_config.toml",
+]
+
+[[modules]]
+file_path = "assets/TestDrive2_DLL.xex"
+guest_path = "game:\\TestDrive2_DLL.xex"
+out_directory_path = "generated/tdu2_dll"
+includes = [
+    "tdu2_dll_config.toml",
+]

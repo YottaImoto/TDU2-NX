@@ -1,0 +1,9 @@
+[package]
+name = "tdu2_shader_extract"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+lzxd = "0.2"
+rayon = "1.10"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }

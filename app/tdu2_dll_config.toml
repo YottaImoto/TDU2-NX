@@ -1,0 +1,271 @@
+# tdu2-nx (Test Drive Unlimited 2, Title ID 49470804, XDK 2.0.11626.0, D3D9LTCG)
+# Baseline ReXGlue codegen config for TestDrive2_DLL.xex (main game module at 0x88000000).
+
+# Safe structural options (no per-game audit needed):
+cr_as_local = true
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true
+skip_msr = true
+dform_disp_split = true
+fctiwz_inline = true
+fcti_inline = true
+dcbt_prefetch = true
+rotate_word_shifts = true
+fp_compares_modeless = true
+fp_mode_lookahead = true
+fp_mode_lookahead_past_branch = true
+fp_copy_pairs = true
+fp_copy_forwarding = true
+div_inline = true
+fp_moves_modeless = true
+
+# Register-diet options (audited via tools/non_argument_audit.py and tools/read_before_write.py):
+non_volatile_as_local = true
+elide_lr_stores = true
+non_argument_as_local = true
+non_volatile_as_local_keep = ["v78-v93"]  # Eden/Havok cross-call VMX128 registers
+
+# 77 ENTRY and 47 RET functions -> 124 total (from tools/non_argument_audit.py on raw TestDrive2_DLL):
+non_argument_as_local_keep = [
+    0x882F60A0, 0x8830F76C, 0x8851316C, 0x885384B0, 0x885BF248, 0x885BFAA0, 0x885C0318, 0x885C5E88,
+    0x885C5F68, 0x885FA1C4, 0x885FA1E4, 0x885FAFAC, 0x885FAFCC, 0x885FB1D4, 0x885FB1F4, 0x885FCD14,
+    0x885FCD34, 0x885FE994, 0x885FE9B4, 0x885FED54, 0x885FED74, 0x885FEF48, 0x885FEF68, 0x885FF178,
+    0x885FF580, 0x885FF5AC, 0x885FF6B4, 0x885FF6D4, 0x886012EC, 0x8860130C, 0x886015F4, 0x88601614,
+    0x8860219C, 0x886021D4, 0x88603268, 0x886033CC, 0x886033EC, 0x886080D8, 0x886080F8, 0x8860B950,
+    0x8860B970, 0x8860D204, 0x8860D224, 0x8860DB80, 0x8860DBA0, 0x8860DF64, 0x8860E178, 0x8860E198,
+    0x8860F648, 0x8860F668, 0x88610CA4, 0x88610CC4, 0x88610FD0, 0x88611098, 0x886114A8, 0x886114D0,
+    0x88611844, 0x88611864, 0x88611B34, 0x88611B54, 0x88612FD0, 0x886133E8, 0x88613408, 0x8861642C,
+    0x8861644C, 0x886CC180, 0x886D09BC, 0x886D09DC, 0x886D3428, 0x886D3450, 0x886D3DF4, 0x886D3E14,
+    0x886D4104, 0x886D412C, 0x886D43D4, 0x886D43F4, 0x886D4C98, 0x886D4CB8, 0x886EE840, 0x88710BD0,
+    0x887237A8, 0x8873BFB0, 0x8876C6F0, 0x88774650, 0x88776A88, 0x887771E0, 0x88778C50, 0x88779CA8,
+    0x8877C6C0, 0x88789940, 0x8878CE90, 0x88790008, 0x8879A700, 0x8879CDB0, 0x8879D160, 0x8879E5A8,
+    0x887A2F78, 0x887A68A8, 0x887A7AE0, 0x887A80E8, 0x887A9B88, 0x887A9DB8, 0x887AA0A8, 0x887AADF8,
+    0x887ABE38, 0x887AC7D0, 0x887AC8F8, 0x887B9D28, 0x887EB050, 0x887EBC78, 0x887ECBE0, 0x887ED010,
+    0x887F1730, 0x887F3748, 0x8880C568, 0x888229D8, 0x8884D134, 0x889951D0, 0x889961A8, 0x889961D4,
+    0x889D5B20, 0x88E8C918, 0x88EA5108, 0x88F2F5D4,
+]
+
+[functions]
+# Initial unresolved tail-calls from first codegen pass:
+# Adjustor thunk: addi r3, r3, 0x40; b 0x8852D2B4 (tail-called from 0x8852B784).
+"0x8852BB60" = { }
+# Normal helper starting with lbz r11, 0x0c(r3); cmplwi r11, 0; beqlr (tail-called from 0x88C54EE4).
+"0x8824F0C0" = { }
+
+# 4 shared early-return tails targeted by conditional branches (eliminates REX_FATAL):
+"0x88320F68" = { }  # li r3, 0; blr (from sub_88320F70 @ 0x88320F7C)
+"0x885382B0" = { }  # li r3, -5; blr (from sub_885382B8 @ 0x885382C8)
+"0x88716778" = { }  # lis r3, 0x8000; ori r3, r3, 0x4005; blr (from sub_88716784 @ 0x887167A0)
+"0x8884D134" = { }  # mr r3, r11; blr (from sub_8884D13C @ 0x8884D158)
+
+# 24 code pointers built in code (lis+addi/ori) found by tools/built_ptr_scan.py:
+"0x8825FEE8" = { }  # built at 0x8835F7A0
+"0x88301888" = { }  # built at 0x88300034
+"0x884054B0" = { }  # built at 0x884056DC
+"0x884054D8" = { }  # built at 0x884056E4
+"0x88405500" = { }  # built at 0x884056EC
+"0x88405518" = { }  # built at 0x884056F4
+"0x88405530" = { }  # built at 0x8840569C
+"0x88405548" = { }  # built at 0x88405694
+"0x88405560" = { }  # built at 0x88405698
+"0x885382A0" = { }  # built at 0x88545768
+"0x88612F18" = { }  # built at 0x88605008
+"0x8865D618" = { }  # vcall thunk, built at 0x8866691C, 0x88667364
+"0x8865D628" = { }  # vcall thunk, built at 0x88666A44
+"0x8865D638" = { }  # vcall thunk, built at 0x88666CA4
+"0x8865D648" = { }  # vcall thunk, built at 0x88666CF4
+"0x8865D658" = { }  # vcall thunk, built at 0x8866706C
+"0x8865D668" = { }  # vcall thunk, built at 0x8866687C
+"0x8865D678" = { }  # vcall thunk, built at 0x88666D44
+"0x8865D688" = { }  # vcall thunk, built at 0x886670BC
+"0x8865D698" = { }  # vcall thunk, built at 0x886668CC
+"0x8865D6A8" = { }  # vcall thunk, built at 0x88666D94
+"0x886F26A8" = { }  # built at 0x886F3934
+"0x886F26B8" = { }  # built at 0x886F3940
+"0x8874A388" = { }  # built at 0x88763CFC
+
+# Unregistered vtable/data-ref/blr stubs (bulk scan pass):
+"0x881A1254" = { share_registers = true }
+"0x881A1260" = { }
+"0x881E9FE0" = { }
+"0x881FA548" = { }
+"0x881FA558" = { }
+"0x88201C90" = { }
+"0x8820A218" = { }
+"0x88217A98" = { }
+"0x88217AB0" = { }
+"0x88217AC8" = { }
+"0x88217AF0" = { }
+"0x88217B08" = { }
+"0x88217B20" = { }
+"0x88221040" = { }
+"0x88221048" = { }
+"0x88221050" = { }
+"0x88221058" = { }
+"0x88229B90" = { }
+"0x88254FC8" = { }
+"0x88278C80" = { }
+"0x88278C88" = { }
+"0x8827BE10" = { }
+"0x8827BEA8" = { }
+"0x882DB308" = { }
+"0x882EFEB8" = { }
+"0x882EFEC0" = { }
+"0x882EFED0" = { }
+"0x882EFED8" = { }
+"0x882EFEE0" = { }
+"0x882EFEF0" = { }
+"0x882EFEF8" = { }
+"0x882EFF08" = { }
+"0x882EFF10" = { }
+"0x882F0690" = { }
+"0x882F06B8" = { }
+"0x882F06E8" = { }
+"0x88313820" = { }
+"0x884C88B8" = { }
+"0x884E8278" = { }
+"0x884E8680" = { }
+"0x884E86E8" = { }
+"0x884E9960" = { }
+"0x884EF198" = { }
+"0x884EF1A8" = { }
+"0x8850E3B0" = { }
+"0x88524E78" = { }
+"0x885FA65C" = { share_registers = true }
+"0x885FA7A4" = { share_registers = true }
+"0x885FC5A0" = { share_registers = true }
+"0x885FCCEC" = { share_registers = true }
+"0x885FFF88" = { share_registers = true }
+"0x886012D4" = { share_registers = true }
+"0x886015CC" = { share_registers = true }
+"0x88603220" = { share_registers = true }
+"0x88603390" = { share_registers = true }
+"0x88604090" = { }
+"0x88607E84" = { share_registers = true }
+"0x886080C0" = { share_registers = true }
+"0x8860B66C" = { share_registers = true }
+"0x8860B8D4" = { share_registers = true }
+"0x8860BBE4" = { share_registers = true }
+"0x8860BBF4" = { }
+"0x8860BDB4" = { share_registers = true }
+"0x8860BEB4" = { }
+"0x8860BEC0" = { }
+"0x8860BF3C" = { }
+"0x8860BF48" = { }
+"0x8860C288" = { share_registers = true }
+"0x8860C870" = { share_registers = true }
+"0x8860C8E4" = { share_registers = true }
+"0x8860C964" = { share_registers = true }
+"0x8860D1EC" = { share_registers = true }
+"0x8860DB68" = { share_registers = true }
+"0x8860DF4C" = { share_registers = true }
+"0x8860E160" = { share_registers = true }
+"0x8860F630" = { share_registers = true }
+"0x88610680" = { share_registers = true }
+"0x8861074C" = { share_registers = true }
+"0x88610920" = { share_registers = true }
+"0x886109BC" = { share_registers = true }
+"0x88610C8C" = { share_registers = true }
+"0x8861182C" = { share_registers = true }
+"0x88611B1C" = { share_registers = true }
+"0x88612F88" = { }
+"0x886133D0" = { share_registers = true }
+"0x88616414" = { share_registers = true }
+"0x8861D7D4" = { share_registers = true }
+"0x8861D8C8" = { share_registers = true }
+"0x8865CFF0" = { }
+"0x8865D160" = { }
+"0x8865D188" = { }
+"0x8865D1B0" = { }
+"0x8865D1D8" = { }
+"0x8865D5F8" = { }
+"0x886D098C" = { }
+"0x886D099C" = { }
+"0x886D09A4" = { }
+"0x886D2660" = { share_registers = true }
+"0x886D2670" = { }
+"0x886D3410" = { share_registers = true }
+"0x886D3DAC" = { share_registers = true }
+"0x886D3DBC" = { }
+"0x886D3DDC" = { }
+"0x886D40EC" = { share_registers = true }
+"0x886D43A0" = { }
+"0x886D43B0" = { }
+"0x886D43BC" = { }
+"0x886D4AEC" = { share_registers = true }
+"0x886D4AFC" = { }
+"0x886D4C64" = { }
+"0x886D4C74" = { }
+"0x886D4C80" = { }
+"0x886D8FD8" = { share_registers = true }
+"0x886D8FE4" = { }
+"0x886EC648" = { share_registers = true }
+"0x886EC658" = { }
+"0x886EEB80" = { share_registers = true }
+"0x886EEB90" = { }
+"0x886EEBBC" = { }
+"0x886EEBCC" = { }
+"0x886EF11C" = { share_registers = true }
+"0x886EF128" = { }
+"0x886EF640" = { share_registers = true }
+"0x886EF650" = { }
+"0x886EF7A0" = { share_registers = true }
+"0x886EF7B0" = { }
+"0x88717CA4" = { share_registers = true }
+"0x88717CB4" = { }
+"0x887E3E18" = { }
+"0x8882B960" = { }
+"0x88841250" = { share_registers = true }
+"0x88841260" = { }
+"0x888437A8" = { }
+"0x88846278" = { }
+"0x88846280" = { }
+"0x88846288" = { }
+"0x88846298" = { }
+"0x888462A0" = { }
+"0x8884D958" = { }
+"0x8884D960" = { }
+"0x8884D968" = { }
+"0x8884D978" = { }
+"0x8884D980" = { }
+"0x8884D988" = { }
+"0x8884D990" = { }
+"0x8884DC18" = { }
+"0x8884DC20" = { }
+"0x8884DC30" = { }
+"0x8884DC38" = { }
+"0x8884DC40" = { }
+"0x8884E2B0" = { }
+"0x8884F578" = { }
+"0x888503D8" = { }
+"0x88853180" = { }
+"0x8885ED70" = { }
+"0x8885EEEC" = { }
+"0x888695B8" = { share_registers = true }
+"0x888695D0" = { }
+"0x8886C228" = { }
+"0x888F9B08" = { }
+"0x88906CA0" = { }
+"0x889B8178" = { }
+"0x889B81B0" = { }
+"0x889B8FE0" = { }
+"0x88A9B8B8" = { }
+"0x88AEBEB8" = { }
+"0x88B0E420" = { }
+"0x88B56A88" = { }
+"0x88B88420" = { }
+"0x88BBDA28" = { }
+"0x88BD78B8" = { }
+"0x88BF38D8" = { }
+"0x88C98A98" = { }
+"0x88E3B2E8" = { }
+"0x88E88220" = { }
+"0x88F11B40" = { }
+"0x88F11DC8" = { }
+"0x88F12600" = { }
+"0x88F2F580" = { }
+"0x88F7E058" = { }
+
+# True SEH funclets / split helpers / setjmp (audited via tools/read_before_write.py):
+"0x889954F0" = { share_registers = true }
