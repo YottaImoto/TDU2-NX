@@ -110,9 +110,14 @@ See [docs/building.md](docs/building.md) for the full build, shader precompilati
 
 ## Credits
 
+- **Eden Games and Atari** — creators of *Test Drive Unlimited 2* (2011). This is an unofficial, fan-made port with no affiliation.
 - **YottaImoto** — TDU2-NX port.
 - **ChanseyIsTheBest** — [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) and Switch optimization research.
 - **masterspike52 & contributors** — [reNut](https://github.com/masterspike52/reNut) Direct3D-level renderer.
 - **Tom Clay & Xenia team** — [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) and [Xenia](https://xenia.jp).
 - **LoLrD** ([gtav-nx](https://github.com/LoLrD/gtav-nx)) and **KazekiKitten** ([fh1-nx](https://github.com/KazekiKitten/fh1-nx)) — Switch open-world render-rate, pacing, and screen-area culling inspiration.
 - **StevensND** (`nfsmw-nx`), **nebadasSwifty** (`masseffect-nx`), **hedge-dev** (`XenosRecomp`), **renderbag** (`plume`), **fincs & devkitPro** (`deko3d`, `uam`, `devkitA64`, `libnx`), and **KhronosGroup** (`SPIRV-Cross`).
+
+## Legal
+
+Unofficial fan project with no affiliation to Eden Games, Atari, Microsoft, or Nintendo. *Test Drive Unlimited 2* is a trademark of its respective owners. You must provide your own legally obtained copy of the game; this repository contains no game files and no code generated from the game.
