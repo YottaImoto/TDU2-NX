@@ -15,6 +15,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guest_count  # noqa: E402  port 1221
+
 DEF = re.compile(r'^(?:DEFINE_REX_FUNC\w*|REX_WEAK_FUNC|PPC_FUNC_IMPL)\((?:__imp__)?(\w+)\)|^\[\[[^\]]*\]\].*\b(?:inl_)?(sub_[0-9A-F]{8})\(')
 LOC = re.compile(r'^loc_([0-9A-F]{8}):')
 NOTE = re.compile(r'^\s*// ([a-z][a-z0-9_.]*) (.*)$')
@@ -71,17 +74,16 @@ def instructions(raw):
     """{function: [(address, text)]} of the generated tree as the code generator wrote it (one comment an instruction)."""
     out = {}
     for path in glob.glob(os.path.join(raw, '*_recomp.*.cpp')):
-        cur, pc = None, 0
+        cur, pc, start = None, 0, 0
         for l in open(path, encoding='utf-8', errors='replace'):
             m = DEF.match(l)
             if m:
                 f = m.group(1) or m.group(2)
                 cur = out.setdefault(f, []) if re.search(r'[0-9A-F]{8}$', f) else None
-                pc = int(f[-8:], 16) if cur is not None else 0
+                pc = start = int(f[-8:], 16) if cur is not None else 0
                 continue
-            m = LOC.match(l)
-            if m:
-                pc = int(m.group(1), 16)
+            if LOC.match(l):
+                pc = start + 4 * guest_count.at_label(l, start, (pc - start) // 4)
                 continue
             m = NOTE.match(l)
             if m and cur is not None:
@@ -90,7 +92,27 @@ def instructions(raw):
     return out
 
 
+def code_folder(folder):
+    """Port 2209 (sasrt-nx): the folder that holds the program's own code. A port whose code lies in generated/default beside its modules'
+    folders was given as generated, and other_module() below then took all of it for another module's: every tool found nothing."""
+    default = os.path.join(folder, 'default') if folder else ''
+    if folder and not glob.glob(os.path.join(folder, '*_recomp.*.cpp')) and glob.glob(os.path.join(default, '*_recomp.*.cpp')):
+        print('%s holds no code of its own: %s is taken' % (folder, default), file=sys.stderr)
+        return default
+    return folder
+
+
+def other_module(path, gen):
+    """Port 1043 (Street12-NX F7): is this source of the census another module's of the game (generated/<module>/..., or the main tree's when
+    gen is a module's folder)? Its lines are not the lines of gen's file of the same name."""
+    folder, here = os.path.basename(os.path.dirname(path.replace('\\', '/'))), os.path.basename(os.path.abspath(gen))
+    return bool(folder) and folder != here and (os.path.isdir(os.path.join(gen, folder)) or
+                                                folder == os.path.basename(os.path.dirname(os.path.abspath(gen))) or
+                                                here == 'default' and os.path.isdir(os.path.join(os.path.dirname(os.path.abspath(gen)), folder)))
+
+
 def sites(path, gen, raw, earlier=''):
+    gen, raw = code_folder(gen), code_folder(raw)
     by = collections.defaultdict(list)
     for (f, line), v in (minus(read(path), read(earlier)) if earlier else read(path)).items():
         if v[0]:
@@ -101,6 +123,8 @@ def sites(path, gen, raw, earlier=''):
     real = instructions(raw) if raw else {}
     out = []
     for f, rows in by.items():
+        if other_module(f, gen):
+            continue
         local = os.path.join(gen, os.path.basename(f.replace('\\', '/')))
         if not os.path.isfile(local):
             continue
@@ -111,7 +135,7 @@ def sites(path, gen, raw, earlier=''):
             if m:
                 func, k = m.group(1) or m.group(2), 0
             elif c and func and re.search(r'[0-9A-F]{8}$', func):
-                k = (int(c.group(1), 16) - int(func[-8:], 16)) // 4
+                k = guest_count.at_label(l, int(func[-8:], 16), k)  # (not a label of our own passes: port 1221)
             elif NOTE.match(l):
                 k += 1
             at.append((func, k))        # k: the guest instructions of the function up to here

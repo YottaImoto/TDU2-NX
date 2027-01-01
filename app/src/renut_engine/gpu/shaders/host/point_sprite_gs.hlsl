@@ -11,6 +11,17 @@
 
 #include "../../../../../thirdparty/reblue-XenosRecomp/XenosRecomp/renut_interpolators.h"  // port 576: RENUT_INTERPOLATOR_TANGENT1
 
+#if defined(RENUT_GS_FEW)  // banjo_gpu1_point_gs (below): what it takes is what plume_deko3d lets the vertex shader write (geometryInputs)
+struct Vertex
+{
+    float4 position : SV_Position;
+    [[vk::location(0)]] float4 texcoord0 : TEXCOORD0;
+    [[vk::location(1)]] float4 texcoord1 : TEXCOORD1;
+    [[vk::location(16)]] float4 color0 : COLOR0;
+    [[vk::location(RENUT_LOCATION_POINTCOORD + 1)]] float pointSize : POINTSIZE;
+    float clipDistance : SV_ClipDistance0;
+};
+#else
 struct Vertex
 {
     float4 position : SV_Position;
@@ -21,6 +32,9 @@ struct Vertex
     float4 binormal : BINORMAL0;
     float4 fog : FOG0;  // kameo-nx (2026-11-04, from vivapinata-nx 952a38c2): XenosRecomp's FOG0 moved the coordinate and size up one
     float4 position2 : POSITION2;  // renut-ultimate (halo3-nx's POSITION2 interpolator, after FOG0): up one more
+#if RENUT_INTERPOLATOR_POSITION1  // port 1108: XenosRecomp's POSITION1, after POSITION2
+    float4 position1 : POSITION1;
+#endif
 #if RENUT_INTERPOLATOR_TANGENT1  // port 576 (pgr4-nx): XenosRecomp's TANGENT1 interpolator, after POSITION2: up one more
     float4 tangent1 : TANGENT1;
 #endif
@@ -32,11 +46,70 @@ struct Vertex
     // renut-ultimate (the user clip plane, every vertex shader writes it): passed through, so the GPU clips the sprite with it.
     float clipDistance : SV_ClipDistance0;
 };
+#endif
 
 // ilomilo-nx (2026-11-25, ilomilo_renut_gs_no_clip): point_sprite_noclip_gs.hlsl defines RENUT_GS_NO_CLIP and includes
 // this file: the same sprites with no clip distance written, for the draws whose vertex shader writes none (see
 // rectangle_list_gs.hlsl). The fields are Vertex's, in its order, without clipDistance.
-#if defined(RENUT_GS_NO_CLIP)
+//
+// Port 1148 (gracemeria-nx, 2026-12-26; renut_point_lean_gs): point_sprite_lean{,_noclip}_gs.hlsl define RENUT_GS_LEAN: the same
+// sprites with only the position, the fog and the point coordinate written, at the locations the pixel shader has them, for the
+// draws whose pixel shader reads no other interpolator (render/pipeline.cpp). The usual one writes 25 more registers a
+// corner, which the GPU stores and carries to the rasteriser for nobody. deko3d alone picks them (it knows what a shader reads).
+//
+// banjo-nx (2026-12-30, banjo_gpu1_point_gs): point_sprite_few{,_noclip}_gs.hlsl define RENUT_GS_FEW: TEXCOORD0, TEXCOORD1, COLOR0 and
+// the point coordinate, which is all that Nuts & Bolts' particles read (every point pipeline of its list). 36,700 points a frame,
+// 27,900 of them dead ones of the 5,000-slot rings the game draws whole, took 4.1 ms, about 90 ns each whatever their vertex shader:
+// the room for four corners of 27 registers is set aside for a dead point too.
+#if defined(RENUT_GS_FEW)
+struct OutVertex
+{
+    float4 position : SV_Position;
+    [[vk::location(0)]] float4 texcoord0 : TEXCOORD0;
+    [[vk::location(1)]] float4 texcoord1 : TEXCOORD1;
+    [[vk::location(16)]] float4 color0 : COLOR0;
+    [[vk::location(RENUT_LOCATION_POINTCOORD)]] float2 pointCoord : POINTCOORD;
+#if !defined(RENUT_GS_NO_CLIP)
+    float clipDistance : SV_ClipDistance0;
+#endif
+};
+
+OutVertex Out(Vertex v)
+{
+    OutVertex o;
+    o.position = v.position;
+    o.texcoord0 = v.texcoord0;
+    o.texcoord1 = v.texcoord1;
+    o.color0 = v.color0;
+    o.pointCoord = 0.0;  // (main sets it)
+#if !defined(RENUT_GS_NO_CLIP)
+    o.clipDistance = v.clipDistance;
+#endif
+    return o;
+}
+#elif defined(RENUT_GS_LEAN)
+struct OutVertex
+{
+    float4 position : SV_Position;
+    [[vk::location(RENUT_LOCATION_FOG0)]] float4 fog : FOG0;
+    [[vk::location(RENUT_LOCATION_POINTCOORD)]] float2 pointCoord : POINTCOORD;
+#if !defined(RENUT_GS_NO_CLIP)
+    float clipDistance : SV_ClipDistance0;
+#endif
+};
+
+OutVertex Out(Vertex v)
+{
+    OutVertex o;
+    o.position = v.position;
+    o.fog = v.fog;
+    o.pointCoord = v.pointCoord;
+#if !defined(RENUT_GS_NO_CLIP)
+    o.clipDistance = v.clipDistance;
+#endif
+    return o;
+}
+#elif defined(RENUT_GS_NO_CLIP)
 struct OutVertex
 {
     float4 position : SV_Position;
@@ -47,6 +120,9 @@ struct OutVertex
     float4 binormal : BINORMAL0;
     float4 fog : FOG0;
     float4 position2 : POSITION2;
+#if RENUT_INTERPOLATOR_POSITION1  // port 1108: XenosRecomp's POSITION1, after POSITION2
+    float4 position1 : POSITION1;
+#endif
 #if RENUT_INTERPOLATOR_TANGENT1  // port 576
     float4 tangent1 : TANGENT1;
 #endif
@@ -68,6 +144,9 @@ OutVertex Out(Vertex v)
     o.binormal = v.binormal;
     o.fog = v.fog;
     o.position2 = v.position2;
+#if RENUT_INTERPOLATOR_POSITION1  // port 1108: XenosRecomp's POSITION1, after POSITION2
+    o.position1 = v.position1;
+#endif
 #if RENUT_INTERPOLATOR_TANGENT1  // port 576
     o.tangent1 = v.tangent1;
 #endif

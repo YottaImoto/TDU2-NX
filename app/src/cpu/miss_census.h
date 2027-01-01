@@ -16,6 +16,12 @@
 // enough are in): 12 bytes each, the address, the value a 32-bit load got, the site, the kind and the thread; the sites'
 // lines in logs/miss_trace_sites.txt. tools/miss_replay.cpp runs it through the same timing with any set of rules.
 //
+// At rest (port 2123): with RENUT_MISS_REST=1 in the environment the program starts without the model: an access costs one look at a flag,
+// the game loads and plays at nearly its usual speed (sasrt-nx's stood 100 minutes in a race's loading screen, at some 2 frames a second).
+// logs/miss_trace.go wakes the model, and it rests again behind the recording; logs/miss_start.go wakes it for the live list
+// (logs/miss_census.txt) until logs/miss_rest.go, which also works without the variable. Each file is gone once it was seen;
+// logs/miss_state.txt says "awake" or "at rest".
+//
 // Included at the end of the generated pch (tools/miss_census.py), after every step that defines an access macro. Run it
 // with the copies off (banjo_cpu_enhancements = false), so every access is the generated code's own.
 #pragma once
@@ -64,8 +70,12 @@ struct RexMissSite {
   RexMissLine lines[32];
   RexMissSite* next = nullptr;
 };
-void RexMissHit(RexMissSite& site, uint32_t ea);
-void RexMissLoaded(RexMissSite& site, uint32_t ea, uint32_t value);
+void RexMissHitModel(RexMissSite& site, uint32_t ea);
+void RexMissLoadedModel(RexMissSite& site, uint32_t ea, uint32_t value);
+extern bool rex_miss_rest;  // port 2123; the program's own threads only look, miss_census.cpp's thread writes
+[[gnu::always_inline]] static inline bool rex_miss_awake_() { return __builtin_expect(!__atomic_load_n(&rex_miss_rest, __ATOMIC_RELAXED), 1); }
+[[gnu::always_inline]] static inline void RexMissHit(RexMissSite& site, uint32_t ea) { if (rex_miss_awake_()) RexMissHitModel(site, ea); }
+[[gnu::always_inline]] static inline void RexMissLoaded(RexMissSite& site, uint32_t ea, uint32_t value) { if (rex_miss_awake_()) RexMissLoadedModel(site, ea, value); }
 
 // The access counted, and where it lies from base (with REX_PHYS_HOST_OFFSET, as the pch's own macros: without it the
 // stores through the 0xE0000000 view land a page off on Windows, which the first census run's torn title picture showed).
@@ -73,11 +83,13 @@ extern thread_local RexMissSite* rex_miss_last;  // the last site that went thro
 #define REX_MISS_STORE_(T, SWAP, ea, y) ({ static RexMissSite rex_ms_{__FILE__, __LINE__, true}; const T rex_mv_ = (T)SWAP(y); \
                                            const u32 rex_mea_ = (u32)(ea); RexMissHit(rex_ms_, rex_mea_); \
                                            REX_GUEST_VOLATILE T* const rex_mp_ = (REX_GUEST_VOLATILE T*)(base + rex_mea_ + REX_PHYS_HOST_OFFSET(rex_mea_)); \
-                                           rex_ms_.silent += *rex_mp_ == rex_mv_; *rex_mp_ = rex_mv_; })
+                                           if (rex_miss_awake_()) rex_ms_.silent += *rex_mp_ == rex_mv_; *rex_mp_ = rex_mv_; })
 // A vector store takes its address through REX_RAW_ADDR like a vector load: the store itself tells which it was.
 [[gnu::always_inline]] static inline void rex_miss_store_v_(const uint8_t* base, simde__m128i* p, simde__m128i v) {
-  if ((size_t)((const uint8_t*)p - base) < 0x100002000ull) rex_miss_last->store = true;
-  if (rex_miss_last->store && simde_mm_movemask_epi8(simde_mm_cmpeq_epi8(*p, v)) == 0xFFFF) ++rex_miss_last->silent;
+  if (RexMissSite* const last = rex_miss_awake_() ? rex_miss_last : nullptr) {  // (none: woken between this store's address and here)
+    if ((size_t)((const uint8_t*)p - base) < 0x100002000ull) last->store = true;
+    if (last->store && simde_mm_movemask_epi8(simde_mm_cmpeq_epi8(*p, v)) == 0xFFFF) ++last->silent;
+  }
   simde_mm_store_si128(p, v);
 }
 #define REX_MISS_(ea) ({ static RexMissSite rex_ms_{__FILE__, __LINE__}; const u32 rex_mea_ = (u32)(ea); \

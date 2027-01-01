@@ -2,8 +2,10 @@
  * @file    gpu/render/vertex_format.cpp
  */
 #include "renut_engine/gpu/render/vertex_format.h"
+#include "renut_engine/gpu/render/zero_stream_rule.h"  // port 899
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <span>
@@ -30,6 +32,7 @@ enum DeclUsage : u8 {
   BlendIndices = 2,
   Normal = 3,
   PSize = 4,
+  PointSize = 4,  // mua-nx (2026-12-04): the translator's name, for shader_common.h's PSIZE rows
   TexCoord = 5,
   Tangent = 6,
   Binormal = 7,
@@ -188,19 +191,29 @@ REXCVAR_DEFINE_BOOL(pgr3_packed_vertices, true, "PGR3/Renderer",
                     "deko3d: vertex elements of 10:10:10:2 bits and of 8 or 16-bit integers are given to the GPU as they are, not expanded "
                     "to four floats (the same values: checked on the console). false: expanded, as on the other renderers")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 2316 (DI-nx, ramonDias07, 2026-12-30): and the one packed format left out there, integers of 10:10:10:2 bits (Dead Island's meshes:
+// up to 2.6 million elements in ten seconds expanded on the CPU, the peer's count). Both halves of it were looked at on the console for
+// port 780 (this size with normalised numbers, integers with the other sizes); the two together only by the peer.
+REXCVAR_DEFINE_BOOL(renut_packed_integer_vertices, true, "Renut",
+                    "deko3d: vertex elements of 10:10:10:2-bit integers are given to the GPU as they are too (pgr3_packed_vertices has the "
+                    "others). The same values. false: expanded to four floats, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 plume::RenderFormat PackedFormat(const DeclType &type, const FormatInfo &info, HostVertexElement &host) {
   using F = plume::RenderFormat;
   static const bool on = REXCVAR_GET(pgr3_packed_vertices);
   if (!on || !IsDeko3D())
     return F::UNKNOWN;
   if (type.format == k2_10_10_10) {
-    if (type.is_integer || type.swizzle[0] != 0 || type.swizzle[1] != 1 || type.swizzle[2] != 2 || type.swizzle[3] < 3 ||
+    static const bool integers = REXCVAR_GET(renut_packed_integer_vertices);  // port 2316
+    if ((type.is_integer && !integers) || type.swizzle[0] != 0 || type.swizzle[1] != 1 || type.swizzle[2] != 2 || type.swizzle[3] < 3 ||
         type.swizzle[3] > 5)
       return F::UNKNOWN;
-    if (type.swizzle[3] != 3) {  // 4: 0, 5: 1 (signed: 1 of 1; unsigned: 3 of 3)
+    if (type.swizzle[3] != 3) {  // 4: 0, 5: 1 (signed: 1 of 1; unsigned: 3 of 3; an integer: 1)
       host.word_and = 0x3FFFFFFFu;
-      host.word_or = type.swizzle[3] == 4 ? 0u : type.is_signed ? 1u << 30 : 3u << 30;
+      host.word_or = type.swizzle[3] == 4 ? 0u : type.is_signed || type.is_integer ? 1u << 30 : 3u << 30;
     }
+    if (type.is_integer)
+      return type.is_signed ? F::R10G10B10A2_SSCALED_VERTEX : F::R10G10B10A2_USCALED_VERTEX;
     return type.is_signed ? F::R10G10B10A2_SNORM_VERTEX : F::R10G10B10A2_UNORM_VERTEX;
   }
   if (!type.is_integer || !IsNativeSwizzle(type, info.components))
@@ -213,7 +226,7 @@ plume::RenderFormat PackedFormat(const DeclType &type, const FormatInfo &info, H
   }
 }
 
-u32 SwapDword(u32 value, u32 endian) {
+constexpr u32 SwapDword(u32 value, u32 endian) {
   switch (endian) {
   case 1: // 8in16
     return ((value & 0x00FF00FFu) << 8) | ((value >> 8) & 0x00FF00FFu);
@@ -398,11 +411,12 @@ void ExpandLoop(const u8 *src, u32 src_stride, u8 *dst, u32 dst_stride, u32 coun
 // word, 16-bit ones too: with the usual 8in32 fetch, x is the second halfword
 // in memory. The bound swizzle (BoundDeclType) or the shader's own (.yx,
 // .yxwz) swaps them back.
-template <u32 kEndian>
+// (Port 1429, host code round, 2026-12-27: for 8in32, the mode vertex buffers have; the others through ExpandElementAs. It was made
+// four times, 9 KB each.)
 void ExpandElement(const HostVertexElement &e, const u8 *src, u32 src_stride, u8 *dst,
                    u32 dst_stride, u32 count) {
   const DeclType &type = e.type;
-  auto word = [](const u8 *p, u32 i) { return LoadGuestWord<kEndian>(p + i * 4); };
+  auto word = [](const u8 *p, u32 i) { return LoadGuestWord<2>(p + i * 4); };
   auto expand = [&](auto decode) {
     ExpandLoop(src, src_stride, dst, dst_stride, count, type.swizzle, decode);
   };
@@ -563,6 +577,31 @@ void ExpandElement(const HostVertexElement &e, const u8 *src, u32 src_stride, u8
   }
 }
 
+// ExpandElement in the other endian modes: the element's words, 64 vertices at a time, laid down so that its 8in32 swap gives what
+// 'endian' gives the guest's.
+[[gnu::cold, gnu::noinline]] void ExpandElementAs(const HostVertexElement &e, const u8 *src, u32 src_stride, u8 *dst, u32 dst_stride,
+                                                  u32 count, u32 endian) {
+  FormatInfo info{};
+  const u32 words = GetFormatInfo(e.type.format, info) ? info.dwords : 0u;
+  constexpr u32 kVertices = 64;
+  u8 block[kVertices * 16];
+  static_assert(SwapDword(SwapDword(0x01020304u, 2), 2) == 0x01020304u);  // (the 8in32 swap undoes itself: what is read is 'endian's word)
+  while (count) {
+    const u32 n = std::min(count, kVertices);
+    for (u32 v = 0; v < n; ++v, src += src_stride) {
+      for (u32 i = 0; i < words; ++i) {
+        u32 raw;
+        std::memcpy(&raw, src + i * 4, 4);
+        raw = SwapDword(SwapDword(raw, endian), 2);
+        std::memcpy(block + v * 16 + i * 4, &raw, 4);
+      }
+    }
+    ExpandElement(e, block, 16, dst, dst_stride, n);
+    dst += size_t(n) * dst_stride;
+    count -= n;
+  }
+}
+
 } // namespace
 
 u32 BoundDeclType(u32 type) {
@@ -685,6 +724,17 @@ HostVertexLayout BuildHostVertexLayout(const GuestVertexElement *elements, u32 c
     s.host_stride = offset;
   }
 
+  // Port 899 (ncaa14-nx, ncaa14_deko3d_zero_stream_slot; its finding 23): deko3d has vertex buffers 0-15 only, and plume
+  // leaves an element on slot 16 a constant zero, so the missing-input stream's (0, 0, 0, 1) never reached its shaders
+  // (NCAA's facemasks: blend weights their declaration lacks, so every skinned position zero). There it takes the
+  // highest stream the layout leaves free; with all sixteen used, slot 16 as before.
+  layout.zero_slot = ZeroStreamSlotFor(layout.used_mask, IsDeko3D(), banjo::renut_gpu::Deko3DZeroStreamSlotOn(), kZeroStreamSlot);
+  if (layout.zero_slot != kZeroStreamSlot) {
+    static uint32_t logged = 0;
+    if (logged++ < 4)
+      RGPU_INFO("[renut] missing-input stream on vertex buffer {} (streams used {:04X}; ncaa14_deko3d_zero_stream_slot)",
+                layout.zero_slot, layout.used_mask);
+  }
   // D3D12 rejects a pipeline whose vertex shader reads an input the layout
   // lacks, and which inputs a shader reads is not known here, so every other
   // location reads zeros from a stride-0 stream.
@@ -704,11 +754,27 @@ HostVertexLayout BuildHostVertexLayout(const GuestVertexElement *elements, u32 c
                     [&](const plume::RenderInputElement &e) { return e.location == row.location; });
     if (!present) {
       layout.input_elements.emplace_back(UsageSemantic(row.usage), row.index, row.location,
-                                         plume::RenderFormat::R32G32B32A32_FLOAT, kZeroStreamSlot,
+                                         plume::RenderFormat::R32G32B32A32_FLOAT, layout.zero_slot,
                                          0);
     }
   }
   return layout;
+}
+
+uint64_t ConvertedCopyHash(const HostVertexLayout &layout, uint64_t layout_hash) {
+  uint64_t hash = layout_hash;
+  const auto mix = [&hash](uint64_t v) { hash = (hash ^ v) * 0x100000001B3ull; };  // as BuildDeclarationLayout's
+  for (u32 stream = 0; stream < kMaxVertexStreams; ++stream) {
+    for (const HostVertexElement &e : layout.streams[stream].elements) {
+      u32 type = e.type.format | u32(e.type.is_signed) << 8 | u32(e.type.is_integer) << 9;
+      for (u32 c = 0; c < 4; ++c)
+        type |= u32(e.type.swizzle[c] & 7) << (10 + 3 * c);
+      // (The conversion, its swapped halves and its masks are made from the type alone.)
+      mix(uint64_t(e.guest_offset) << 32 | e.host_offset << 8 | stream);
+      mix(type);
+    }
+  }
+  return hash;
 }
 
 namespace {
@@ -762,19 +828,26 @@ size_t SwapWordsNeon(const u8 *src, u8 *dst, size_t words) {
 }
 #endif
 
-// LoadGuestWord over 'words' consecutive words, with the endian mode hoisted
-// out of the loop.
-void SwapWords(const u8 *src, u8 *dst, size_t words, u32 endian) {
 #if defined(__aarch64__)
-  if (endian && banjo::renut_gpu::NeonSwapOn()) {
-    const size_t done = endian == 1   ? SwapWordsNeon<1>(src, dst, words)
-                        : endian == 2 ? SwapWordsNeon<2>(src, dst, words)
-                                      : SwapWordsNeon<3>(src, dst, words);
-    src += done * 4;
-    dst += done * 4;
-    words -= done;
+template <u32 kEndian>
+inline void SwapWordsFast(const u8 *src, u8 *dst, size_t words) {
+  size_t i = SwapWordsNeon<kEndian>(src, dst, words);
+  if (words & 2) {
+    vst1_u8(dst + i * 4, SwapVector64<kEndian>(vld1_u8(src + i * 4)));
+    i += 2;
   }
+  if (words & 1) {
+    u32 value;
+    std::memcpy(&value, src + i * 4, 4);
+    value = SwapDword(value, kEndian);
+    std::memcpy(dst + i * 4, &value, 4);
+  }
+}
 #endif
+
+// LoadGuestWord over 'words' consecutive words. (Port 1429, host code round, 2026-12-27: the loops without NEON apart, one word at a
+// time; the vectors leave three words at most, which had the same three loops again, each made into vectors a second time.)
+[[gnu::cold, gnu::noinline]] void SwapWordsPlain(const u8 *src, u8 *dst, size_t words, u32 endian) {
   switch (endian) {
   case 1:
     SwapWordsAs<1>(src, dst, words);
@@ -783,12 +856,28 @@ void SwapWords(const u8 *src, u8 *dst, size_t words, u32 endian) {
     SwapWordsAs<2>(src, dst, words);
     break;
   case 3:
+#if defined(__aarch64__)
+    if (banjo::renut_gpu::NeonSwapOn())
+      return SwapWordsFast<3>(src, dst, words);
+#endif
     SwapWordsAs<3>(src, dst, words);
     break;
   default:
     std::memcpy(dst, src, words * 4);
     break;
   }
+}
+
+void SwapWords(const u8 *src, u8 *dst, size_t words, u32 endian) {
+#if defined(__aarch64__)
+  if (banjo::renut_gpu::NeonSwapOn()) [[likely]] {
+    if (endian == 2) [[likely]]
+      return SwapWordsFast<2>(src, dst, words);
+    if (endian == 1)
+      return SwapWordsFast<1>(src, dst, words);
+  }
+#endif
+  SwapWordsPlain(src, dst, words, endian);
 }
 
 template <u32 kEndian, u32 kWords>
@@ -818,6 +907,13 @@ void CopyWordsLoop(const u8 *src, u32 src_stride, u8 *dst, u32 dst_stride, u32 c
     SwapWordsAs<kEndian>(src, dst, kWords);
 }
 
+// Port 1429 (host code round, 2026-12-27): any mode and length, for what 8in32 streams never ask (no swap, 16in32, no element's length).
+[[gnu::cold, gnu::noinline]] void CopyElementWordsSeldom(const u8 *src, u32 src_stride, u8 *dst, u32 dst_stride, u32 count, u32 words,
+                                                         u32 endian) {
+  for (u32 v = 0; v < count; ++v, src += src_stride, dst += dst_stride)
+    SwapWordsPlain(src, dst, words, endian);
+}
+
 template <u32 kEndian>
 void CopyElementWordsAs(const u8 *src, u32 src_stride, u8 *dst, u32 dst_stride, u32 count,
                         u32 words) {
@@ -835,8 +931,7 @@ void CopyElementWordsAs(const u8 *src, u32 src_stride, u8 *dst, u32 dst_stride, 
     CopyWordsLoop<kEndian, 4>(src, src_stride, dst, dst_stride, count);
     break;
   default:
-    for (u32 v = 0; v < count; ++v, src += src_stride, dst += dst_stride)
-      SwapWordsAs<kEndian>(src, dst, words);
+    CopyElementWordsSeldom(src, src_stride, dst, dst_stride, count, words, kEndian);
     break;
   }
 }
@@ -851,11 +946,8 @@ void CopyElementWords(const u8 *src, u32 src_stride, u8 *dst, u32 dst_stride, u3
   case 2:
     CopyElementWordsAs<2>(src, src_stride, dst, dst_stride, count, words);
     break;
-  case 3:
-    CopyElementWordsAs<3>(src, src_stride, dst, dst_stride, count, words);
-    break;
   default:
-    CopyElementWordsAs<0>(src, src_stride, dst, dst_stride, count, words);
+    CopyElementWordsSeldom(src, src_stride, dst, dst_stride, count, words, endian & 3);
     break;
   }
 }
@@ -955,11 +1047,84 @@ bool ElementAllFinite(const u8 *src, u32 src_stride, u32 count, u32 endian) {
 
 } // namespace
 
-void ConvertVertices(const HostVertexStream &stream, const u8 *guest, u32 guest_stride,
-                     u32 vertex_count, u32 endian, u8 *host) {
-  ConvertVertices(stream.elements.data(), u32(stream.elements.size()), stream.host_stride, guest, guest_stride,
-                  vertex_count, endian, host);
+// Port 1105 (Street12-NX, 2026-12-26): the cached chunk a stream's elements are built in, one element of every vertex at a time.
+// The A57's L1 is 32 KB in two ways: 16 KB of chunk and the guest vertices behind it (guest_stride / host_stride times as
+// much) do not both stay in it, 4 KB does. The peer has 4 and no measurement; 16 as before until a console A/B says.
+REXCVAR_DEFINE_INT32(renut_vertex_chunk_kb, 16, "Renut",
+                     "Renut's renderer: the KB of host vertices converted at a time before they are copied to upload "
+                     "memory (a stream that is no plain copy of the guest's). The same bytes. 4: Street12-NX's, for the "
+                     "Switch's L1; 16: as before")
+    .range(1, 16)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+constexpr u32 VertexChunkBytes(int32_t kb, u32 most) {
+  return kb < 1 ? most : std::min(u32(kb) * 1024u, most);
 }
+static_assert(VertexChunkBytes(0, 16384) == 16384 && VertexChunkBytes(4, 16384) == 4096 &&
+              VertexChunkBytes(16, 16384) == 16384 && VertexChunkBytes(64, 16384) == 16384);
+
+namespace {
+// Port 1429 (host code round, 2026-12-27): ConvertVertices' check and its chunked pass (a frame of 16 KB) apart from the passes that
+// swap a stream in one go, which most streams take.
+[[gnu::cold, gnu::noinline]] void VerifyHalvesOnePass(std::span<const HostVertexElement> stream_elements, u32 host_stride_in, const u8 *guest, u32 guest_stride,
+                         u32 vertex_count, u32 endian, u8 *host) {
+  // The check: each element as the chunked pass converts it, against the one pass's bytes.
+  static std::vector<u8> scratch;
+  scratch.assign(size_t(vertex_count) * host_stride_in, 0);
+  bool same = true;
+  for (const HostVertexElement &element : stream_elements) {
+    CopyElementWords(guest + element.guest_offset, guest_stride, scratch.data() + element.host_offset,
+                     host_stride_in, vertex_count, element.host_size / 4, endian ^ 3u);
+    for (u32 v = 0; v < vertex_count && same; ++v)
+      same = std::memcmp(scratch.data() + size_t(v) * host_stride_in + element.host_offset,
+                         host + size_t(v) * host_stride_in + element.host_offset, element.host_size) == 0;
+  }
+  static uint32_t logged = 0;
+  if (!same && logged++ < 8)
+    RGPU_WARN("renut_vertex_halves_one_pass: the one pass differs from the elements' conversion (banjo_renut_store_"
+              "cards_verify)");
+}
+[[gnu::noinline]] void ConvertVertexChunks(std::span<const HostVertexElement> stream_elements, u32 host_stride_in, const u8 *guest, u32 guest_stride,
+                         u32 vertex_count, u32 endian, u8 *host) {
+  // Swapping the halves after any endian swap is the endian mode ^ 3
+  // (8in32 <-> 8in16, none <-> 16in32).
+  constexpr u32 kSwapHalves = 3;
+  // One element of every vertex at a time, each in a loop with its format and
+  // endian mode fixed: deciding them per vertex cost more than the conversion.
+  // A chunk of vertices is built in cache and then copied out in one go: the
+  // destination is upload memory, write-combined, where the scattered writes
+  // of one element would be slow.
+  constexpr u32 kChunkBytes = 16 * 1024;
+  alignas(64) u8 chunk[kChunkBytes];
+  const u32 host_stride = host_stride_in;
+  if (!host_stride || host_stride > kChunkBytes)
+    return;
+  static const u32 chunk_bytes = VertexChunkBytes(REXCVAR_GET(renut_vertex_chunk_kb), kChunkBytes);  // port 1105
+  const u32 per_chunk = std::max(1u, chunk_bytes / host_stride);
+  for (u32 first = 0; first < vertex_count; first += per_chunk) {
+    const u32 count = std::min(per_chunk, vertex_count - first);
+    const u8 *chunk_src = guest + size_t(first) * guest_stride;
+    for (const HostVertexElement &element : stream_elements) {
+      const u8 *src = chunk_src + element.guest_offset;
+      u8 *dst = chunk + element.host_offset;
+      if (element.conversion == ElementConversion::ExpandFloat) {
+        if ((endian & 3) == 2) [[likely]]
+          ExpandElement(element, src, guest_stride, dst, host_stride, count);
+        else
+          ExpandElementAs(element, src, guest_stride, dst, host_stride, count, endian & 3);
+      } else {
+        // host little-endian words
+        CopyElementWords(src, guest_stride, dst, host_stride, count, element.host_size / 4,
+                         element.swap_halves ? endian ^ kSwapHalves : endian);
+        if (element.conversion == ElementConversion::Copy32Finite)  // vivapinata-nx (2026-11-03)
+          FiniteWords(dst, host_stride, count);
+        else if (element.conversion == ElementConversion::Copy32Masked)  // pgr3-nx (2026-12-14)
+          MaskWords(dst, host_stride, count, element.word_and, element.word_or);
+      }
+    }
+    std::memcpy(host + size_t(first) * host_stride, chunk, size_t(count) * host_stride);
+  }
+}
+}  // namespace
 
 void ConvertVertices(const HostVertexElement *elements, u32 element_count, u32 host_stride_in, const u8 *guest,
                      u32 guest_stride, u32 vertex_count, u32 endian, u8 *host) {
@@ -982,23 +1147,8 @@ void ConvertVertices(const HostVertexElement *elements, u32 element_count, u32 h
   // through the chunk and a copy out (two passes over the bytes). The same bytes.
   if (all_halves && same_layout && banjo::renut_gpu::VertexHalvesOnePassOn()) {
     SwapWords(guest, host, size_t(vertex_count) * guest_stride / 4, endian ^ 3u);
-    if (banjo::renut_gpu::StoreCardsVerifyOn()) [[unlikely]] {
-      // The check: each element as the chunked pass converts it, against the one pass's bytes.
-      static std::vector<u8> scratch;
-      scratch.assign(size_t(vertex_count) * host_stride_in, 0);
-      bool same = true;
-      for (const HostVertexElement &element : stream_elements) {
-        CopyElementWords(guest + element.guest_offset, guest_stride, scratch.data() + element.host_offset,
-                         host_stride_in, vertex_count, element.host_size / 4, endian ^ 3u);
-        for (u32 v = 0; v < vertex_count && same; ++v)
-          same = std::memcmp(scratch.data() + size_t(v) * host_stride_in + element.host_offset,
-                             host + size_t(v) * host_stride_in + element.host_offset, element.host_size) == 0;
-      }
-      static uint32_t logged = 0;
-      if (!same && logged++ < 8)
-        RGPU_WARN("renut_vertex_halves_one_pass: the one pass differs from the elements' conversion (banjo_renut_store_"
-                  "cards_verify)");
-    }
+    if (banjo::renut_gpu::StoreCardsVerifyOn()) [[unlikely]]
+      VerifyHalvesOnePass(stream_elements, host_stride_in, guest, guest_stride, vertex_count, endian, host);
     return;
   }
   // renut-ultimate (audit, 2026-11-07): port 15's finite single floats leave the stream the one-pass swap below when none of
@@ -1017,9 +1167,6 @@ void ConvertVertices(const HostVertexElement *elements, u32 element_count, u32 h
   // pgr3-nx (2026-12-14, pgr3_packed_vertices)
   if (all_words && same_layout && !copy_only && ConvertWordsOnePass(stream_elements, guest, guest_stride, vertex_count, endian, host))
     return;
-  // Swapping the halves after any endian swap is the endian mode ^ 3
-  // (8in32 <-> 8in16, none <-> 16in32).
-  constexpr u32 kSwapHalves = 3;
   if (copy_only && same_layout) {
     // The host vertices are the guest vertices with their words swapped.
     // (Elements whose halves swap too take the chunked path below: a second
@@ -1027,50 +1174,7 @@ void ConvertVertices(const HostVertexElement *elements, u32 element_count, u32 h
     SwapWords(guest, host, size_t(vertex_count) * guest_stride / 4, endian);
     return;
   }
-  // One element of every vertex at a time, each in a loop with its format and
-  // endian mode fixed: deciding them per vertex cost more than the conversion.
-  // A chunk of vertices is built in cache and then copied out in one go: the
-  // destination is upload memory, write-combined, where the scattered writes
-  // of one element would be slow.
-  constexpr u32 kChunkBytes = 16 * 1024;
-  alignas(64) u8 chunk[kChunkBytes];
-  const u32 host_stride = host_stride_in;
-  if (!host_stride)
-    return;
-  const u32 per_chunk = std::max(1u, kChunkBytes / host_stride);
-  for (u32 first = 0; first < vertex_count; first += per_chunk) {
-    const u32 count = std::min(per_chunk, vertex_count - first);
-    const u8 *chunk_src = guest + size_t(first) * guest_stride;
-    for (const HostVertexElement &element : stream_elements) {
-      const u8 *src = chunk_src + element.guest_offset;
-      u8 *dst = chunk + element.host_offset;
-      if (element.conversion == ElementConversion::ExpandFloat) {
-        switch (endian & 3) {
-        case 1:
-          ExpandElement<1>(element, src, guest_stride, dst, host_stride, count);
-          break;
-        case 2:
-          ExpandElement<2>(element, src, guest_stride, dst, host_stride, count);
-          break;
-        case 3:
-          ExpandElement<3>(element, src, guest_stride, dst, host_stride, count);
-          break;
-        default:
-          ExpandElement<0>(element, src, guest_stride, dst, host_stride, count);
-          break;
-        }
-      } else {
-        // host little-endian words
-        CopyElementWords(src, guest_stride, dst, host_stride, count, element.host_size / 4,
-                         element.swap_halves ? endian ^ kSwapHalves : endian);
-        if (element.conversion == ElementConversion::Copy32Finite)  // vivapinata-nx (2026-11-03)
-          FiniteWords(dst, host_stride, count);
-        else if (element.conversion == ElementConversion::Copy32Masked)  // pgr3-nx (2026-12-14)
-          MaskWords(dst, host_stride, count, element.word_and, element.word_or);
-      }
-    }
-    std::memcpy(host + size_t(first) * host_stride, chunk, size_t(count) * host_stride);
-  }
+  ConvertVertexChunks(stream_elements, host_stride_in, guest, guest_stride, vertex_count, endian, host);
 }
 
 } // namespace renut::gpu

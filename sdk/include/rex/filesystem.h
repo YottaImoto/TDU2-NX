@@ -104,6 +104,10 @@ class FileHandle {
   // Flushes any pending write buffers to the underlying filesystem.
   virtual void Flush() = 0;
 
+  // Port 2592 (rex/filesystem/write_behind_queue.h): a write returns before the card has it, so the file's size there says
+  // nothing about what was written.
+  virtual bool deferred() const { return false; }
+
  protected:
   explicit FileHandle(const std::filesystem::path& path) : path_(path) {}
 
@@ -128,6 +132,10 @@ std::vector<FileInfo> ListFiles(const std::filesystem::path& path);
 // Port 548 (fnxf_xiii-2, 2026-11-18; filesystem_quick_listing): names, types and sizes only (the timestamps 0). On the
 // Switch an SD folder in one fsDirRead loop, not a stat per entry; anywhere else, or on any failure, ListFiles.
 std::vector<FileInfo> ListFilesQuick(const std::filesystem::path& path);
+// Port 1016 (filesystem_remove_tree): std::filesystem::remove_all, and when 'path' is still there after it, each entry
+// deleted by its name from ListFiles (rex/filesystem/remove_tree.h). The same answer as remove_all: how many went, 0 when
+// there was nothing, uintmax_t(-1) with 'ec' set when 'path' could not be deleted.
+std::uintmax_t RemoveTree(const std::filesystem::path& path, std::error_code& ec);
 
 #if REX_PLATFORM_ANDROID
 void AndroidInitialize();

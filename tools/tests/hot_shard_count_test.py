@@ -58,5 +58,10 @@ check(1 <= n <= 256, f'app/CMakeLists.txt: {n}')
 missing = [k for k in range(n) if not os.path.isfile(os.path.join(ROOT, 'app', 'src', 'cpu', f'banjo_hot_shard_{k}.cpp'))]
 check(not missing, f'shard files missing for {missing}')
 
+# Port 2113: a hint where the units get too big (Katamari, RR6, PGR3: none; PGR4's 12,645 copies in twelve units: one, with 61)
+for copies, shards, want in ((900, 12, None), (3512, 12, None), (862, 12, None), (12645, 60, None), (12645, 12, 61), (200000, 12, 256), (200000, 256, None)):
+    s = ln.units_note(copies, shards)
+    check((f'set(BANJO_HOT_SHARD_COUNT {want})' in s and '\n' not in s) if want else s == '', f'{copies} copies in {shards} units: {s}')
+
 print('hot_shard_count_test:', 'ALL OK' if not failures else f'{failures} FAILED')
 sys.exit(1 if failures else 0)

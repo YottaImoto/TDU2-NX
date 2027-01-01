@@ -1,5 +1,5 @@
-# tdu2-nx (Test Drive Unlimited 2, Title ID 49470804, XDK 2.0.11626.0, D3D9LTCG)
-# Baseline ReXGlue codegen config for TestDrive2_DLL.xex (main game module at 0x88000000).
+# tdu2-nx (Test Drive Unlimited 2, Title ID 49470804, Mandatory 04 / DLC2v032 2012-06-14, XDK 2.0.11626.0, D3D9LTCG)
+# Audited ReXGlue codegen config for TestDrive2_DLL.xex (Mandatory 04 final cumulative module at 0x88000000).
 
 # Safe structural options (no per-game audit needed):
 cr_as_local = true
@@ -20,252 +20,158 @@ fp_copy_forwarding = true
 div_inline = true
 fp_moves_modeless = true
 
-# Register-diet options (audited via tools/non_argument_audit.py and tools/read_before_write.py):
+# Register-diet options (audited via tools/non_argument_audit.py on raw Mandatory 04 TestDrive2_DLL):
 non_volatile_as_local = true
 elide_lr_stores = true
 non_argument_as_local = true
 non_volatile_as_local_keep = ["v78-v93"]  # Eden/Havok cross-call VMX128 registers
 
-# 77 ENTRY and 47 RET functions -> 124 total (from tools/non_argument_audit.py on raw TestDrive2_DLL):
+# 85 ENTRY and 10 RET functions -> 90 total:
 non_argument_as_local_keep = [
-    0x882F60A0, 0x8830F76C, 0x8851316C, 0x885384B0, 0x885BF248, 0x885BFAA0, 0x885C0318, 0x885C5E88,
-    0x885C5F68, 0x885FA1C4, 0x885FA1E4, 0x885FAFAC, 0x885FAFCC, 0x885FB1D4, 0x885FB1F4, 0x885FCD14,
-    0x885FCD34, 0x885FE994, 0x885FE9B4, 0x885FED54, 0x885FED74, 0x885FEF48, 0x885FEF68, 0x885FF178,
-    0x885FF580, 0x885FF5AC, 0x885FF6B4, 0x885FF6D4, 0x886012EC, 0x8860130C, 0x886015F4, 0x88601614,
-    0x8860219C, 0x886021D4, 0x88603268, 0x886033CC, 0x886033EC, 0x886080D8, 0x886080F8, 0x8860B950,
-    0x8860B970, 0x8860D204, 0x8860D224, 0x8860DB80, 0x8860DBA0, 0x8860DF64, 0x8860E178, 0x8860E198,
-    0x8860F648, 0x8860F668, 0x88610CA4, 0x88610CC4, 0x88610FD0, 0x88611098, 0x886114A8, 0x886114D0,
-    0x88611844, 0x88611864, 0x88611B34, 0x88611B54, 0x88612FD0, 0x886133E8, 0x88613408, 0x8861642C,
-    0x8861644C, 0x886CC180, 0x886D09BC, 0x886D09DC, 0x886D3428, 0x886D3450, 0x886D3DF4, 0x886D3E14,
-    0x886D4104, 0x886D412C, 0x886D43D4, 0x886D43F4, 0x886D4C98, 0x886D4CB8, 0x886EE840, 0x88710BD0,
-    0x887237A8, 0x8873BFB0, 0x8876C6F0, 0x88774650, 0x88776A88, 0x887771E0, 0x88778C50, 0x88779CA8,
-    0x8877C6C0, 0x88789940, 0x8878CE90, 0x88790008, 0x8879A700, 0x8879CDB0, 0x8879D160, 0x8879E5A8,
-    0x887A2F78, 0x887A68A8, 0x887A7AE0, 0x887A80E8, 0x887A9B88, 0x887A9DB8, 0x887AA0A8, 0x887AADF8,
-    0x887ABE38, 0x887AC7D0, 0x887AC8F8, 0x887B9D28, 0x887EB050, 0x887EBC78, 0x887ECBE0, 0x887ED010,
-    0x887F1730, 0x887F3748, 0x8880C568, 0x888229D8, 0x8884D134, 0x889951D0, 0x889961A8, 0x889961D4,
-    0x889D5B20, 0x88E8C918, 0x88EA5108, 0x88F2F5D4,
+    0x881DAAC4, 0x882F7174, 0x88303C58, 0x88522E24, 0x885484D0, 0x885CF280, 0x885CFAD8, 0x885D0350,
+    0x885D5FA0, 0x8860A85C, 0x8860A87C, 0x8860BA34, 0x8860BA54, 0x8860BC5C, 0x8860BC7C, 0x8860D39C,
+    0x8860D3BC, 0x8860F01C, 0x8860F03C, 0x8860F3DC, 0x8860F3FC, 0x8860F5D0, 0x8860F5F0, 0x8860F808,
+    0x8860FC10, 0x8860FC3C, 0x8860FD44, 0x8860FD64, 0x886118E4, 0x88611904, 0x88611BEC, 0x88611C0C,
+    0x8861283C, 0x88612874, 0x88613908, 0x88613A6C, 0x88613A8C, 0x88616090, 0x886160B0, 0x88618E58,
+    0x88618E78, 0x8861D7E4, 0x8861D804, 0x8861E160, 0x8861E180, 0x8861E544, 0x8861E758, 0x8861E778,
+    0x8861FCF0, 0x8861FD10, 0x8862134C, 0x8862136C, 0x88621678, 0x88621B50, 0x88621B78, 0x88621EEC,
+    0x88621F0C, 0x886221DC, 0x886221FC, 0x88623670, 0x886239D0, 0x886239F0, 0x88626ACC, 0x88626AEC,
+    0x886E10AC, 0x886E10CC, 0x886E3B18, 0x886E3B40, 0x886E44E4, 0x886E4504, 0x886E47F4, 0x886E481C,
+    0x886E4AC4, 0x886E4AE4, 0x886E5388, 0x886E53A8, 0x8875AB8C, 0x8885D624, 0x889AA968, 0x889AA994,
+    0x889EB408, 0x88B086B0, 0x88B985D8, 0x88B9D648, 0x88BA15F0, 0x88BA20E0, 0x88BA2510, 0x88BB0100,
+    0x88ED8C90, 0x88F62DC4,
 ]
 
 [functions]
-# Initial unresolved tail-calls from first codegen pass:
-# Adjustor thunk: addi r3, r3, 0x40; b 0x8852D2B4 (tail-called from 0x8852B784).
-"0x8852BB60" = { }
-# Normal helper starting with lbz r11, 0x0c(r3); cmplwi r11, 0; beqlr (tail-called from 0x88C54EE4).
-"0x8824F0C0" = { }
+# 2 unresolved tail-calls in Mandatory 04 TestDrive2_DLL.xex:
+"0x8825AC88" = { }  # tail-called from 0x88C7622C
+"0x8853BB48" = { }  # adjustor thunk tail-called from 0x8853B76C
 
 # 4 shared early-return tails targeted by conditional branches (eliminates REX_FATAL):
-"0x88320F68" = { }  # li r3, 0; blr (from sub_88320F70 @ 0x88320F7C)
-"0x885382B0" = { }  # li r3, -5; blr (from sub_885382B8 @ 0x885382C8)
-"0x88716778" = { }  # lis r3, 0x8000; ori r3, r3, 0x4005; blr (from sub_88716784 @ 0x887167A0)
-"0x8884D134" = { }  # mr r3, r11; blr (from sub_8884D13C @ 0x8884D158)
+"0x88316460" = { }  # from 0x88316474
+"0x885482D0" = { }  # from 0x885482E8
+"0x88726E88" = { }  # from 0x88726EB0
+"0x8885D624" = { }  # from 0x8885D648
 
-# 24 code pointers built in code (lis+addi/ori) found by tools/built_ptr_scan.py:
-"0x8825FEE8" = { }  # built at 0x8835F7A0
-"0x88301888" = { }  # built at 0x88300034
-"0x884054B0" = { }  # built at 0x884056DC
-"0x884054D8" = { }  # built at 0x884056E4
-"0x88405500" = { }  # built at 0x884056EC
-"0x88405518" = { }  # built at 0x884056F4
-"0x88405530" = { }  # built at 0x8840569C
-"0x88405548" = { }  # built at 0x88405694
-"0x88405560" = { }  # built at 0x88405698
-"0x885382A0" = { }  # built at 0x88545768
-"0x88612F18" = { }  # built at 0x88605008
-"0x8865D618" = { }  # vcall thunk, built at 0x8866691C, 0x88667364
-"0x8865D628" = { }  # vcall thunk, built at 0x88666A44
-"0x8865D638" = { }  # vcall thunk, built at 0x88666CA4
-"0x8865D648" = { }  # vcall thunk, built at 0x88666CF4
-"0x8865D658" = { }  # vcall thunk, built at 0x8866706C
-"0x8865D668" = { }  # vcall thunk, built at 0x8866687C
-"0x8865D678" = { }  # vcall thunk, built at 0x88666D44
-"0x8865D688" = { }  # vcall thunk, built at 0x886670BC
-"0x8865D698" = { }  # vcall thunk, built at 0x886668CC
-"0x8865D6A8" = { }  # vcall thunk, built at 0x88666D94
-"0x886F26A8" = { }  # built at 0x886F3934
-"0x886F26B8" = { }  # built at 0x886F3940
-"0x8874A388" = { }  # built at 0x88763CFC
+# 25 code pointers built in code (lis+addi/ori) found by tools/built_ptr_scan.py:
+"0x8826C190" = { }  # built at 0x8836C340
+"0x8830E9C0" = { }  # built at 0x8830D19C
+"0x88411C50" = { }  # built at 0x88411E7C
+"0x88411C78" = { }  # built at 0x88411E84
+"0x88411CA0" = { }  # built at 0x88411E8C
+"0x88411CB8" = { }  # built at 0x88411E94
+"0x88411CD0" = { }  # built at 0x88411E3C
+"0x88411CE8" = { }  # built at 0x88411E34
+"0x88411D00" = { }  # built at 0x88411E38
+"0x885482C0" = { }  # built at 0x88555748
+"0x886235B8" = { }  # built at 0x886156A8
+"0x8866DE90" = { }  # built at 0x886776F4 0x88677BEC
+"0x8866DEA0" = { }  # built at 0x8867727C
+"0x8866DEB0" = { }  # built at 0x88677A74
+"0x8866DEC0" = { }  # built at 0x8867757C
+"0x8866DED0" = { }  # built at 0x8867735C
+"0x8866DEE0" = { }  # built at 0x88677104
+"0x8866DEF0" = { }  # built at 0x88677B0C
+"0x8866DF00" = { }  # built at 0x886773AC
+"0x8866DF10" = { }  # built at 0x88677154
+"0x8866DF20" = { }  # built at 0x886775CC
+"0x88702D78" = { }  # built at 0x88704004
+"0x88702D88" = { }  # built at 0x88704010
+"0x8875AB18" = { }  # built at 0x8877445C
+"0x88BBCBA0" = { }  # built at 0x88BBDC64
 
-# Unregistered vtable/data-ref/blr stubs (bulk scan pass):
-"0x881A1254" = { share_registers = true }
-"0x881A1260" = { }
-"0x881E9FE0" = { }
-"0x881FA548" = { }
-"0x881FA558" = { }
-"0x88201C90" = { }
-"0x8820A218" = { }
-"0x88217A98" = { }
-"0x88217AB0" = { }
-"0x88217AC8" = { }
-"0x88217AF0" = { }
-"0x88217B08" = { }
-"0x88217B20" = { }
-"0x88221040" = { }
-"0x88221048" = { }
-"0x88221050" = { }
-"0x88221058" = { }
-"0x88229B90" = { }
-"0x88254FC8" = { }
-"0x88278C80" = { }
-"0x88278C88" = { }
-"0x8827BE10" = { }
-"0x8827BEA8" = { }
-"0x882DB308" = { }
-"0x882EFEB8" = { }
-"0x882EFEC0" = { }
-"0x882EFED0" = { }
-"0x882EFED8" = { }
-"0x882EFEE0" = { }
-"0x882EFEF0" = { }
-"0x882EFEF8" = { }
-"0x882EFF08" = { }
-"0x882EFF10" = { }
-"0x882F0690" = { }
-"0x882F06B8" = { }
-"0x882F06E8" = { }
-"0x88313820" = { }
-"0x884C88B8" = { }
-"0x884E8278" = { }
-"0x884E8680" = { }
-"0x884E86E8" = { }
-"0x884E9960" = { }
-"0x884EF198" = { }
-"0x884EF1A8" = { }
-"0x8850E3B0" = { }
-"0x88524E78" = { }
-"0x885FA65C" = { share_registers = true }
-"0x885FA7A4" = { share_registers = true }
-"0x885FC5A0" = { share_registers = true }
-"0x885FCCEC" = { share_registers = true }
-"0x885FFF88" = { share_registers = true }
-"0x886012D4" = { share_registers = true }
-"0x886015CC" = { share_registers = true }
-"0x88603220" = { share_registers = true }
-"0x88603390" = { share_registers = true }
-"0x88604090" = { }
-"0x88607E84" = { share_registers = true }
-"0x886080C0" = { share_registers = true }
-"0x8860B66C" = { share_registers = true }
-"0x8860B8D4" = { share_registers = true }
-"0x8860BBE4" = { share_registers = true }
-"0x8860BBF4" = { }
-"0x8860BDB4" = { share_registers = true }
-"0x8860BEB4" = { }
-"0x8860BEC0" = { }
-"0x8860BF3C" = { }
-"0x8860BF48" = { }
-"0x8860C288" = { share_registers = true }
-"0x8860C870" = { share_registers = true }
-"0x8860C8E4" = { share_registers = true }
-"0x8860C964" = { share_registers = true }
-"0x8860D1EC" = { share_registers = true }
-"0x8860DB68" = { share_registers = true }
-"0x8860DF4C" = { share_registers = true }
-"0x8860E160" = { share_registers = true }
-"0x8860F630" = { share_registers = true }
-"0x88610680" = { share_registers = true }
-"0x8861074C" = { share_registers = true }
-"0x88610920" = { share_registers = true }
-"0x886109BC" = { share_registers = true }
-"0x88610C8C" = { share_registers = true }
-"0x8861182C" = { share_registers = true }
-"0x88611B1C" = { share_registers = true }
-"0x88612F88" = { }
-"0x886133D0" = { share_registers = true }
-"0x88616414" = { share_registers = true }
-"0x8861D7D4" = { share_registers = true }
-"0x8861D8C8" = { share_registers = true }
-"0x8865CFF0" = { }
-"0x8865D160" = { }
-"0x8865D188" = { }
-"0x8865D1B0" = { }
-"0x8865D1D8" = { }
-"0x8865D5F8" = { }
-"0x886D098C" = { }
-"0x886D099C" = { }
-"0x886D09A4" = { }
-"0x886D2660" = { share_registers = true }
-"0x886D2670" = { }
-"0x886D3410" = { share_registers = true }
-"0x886D3DAC" = { share_registers = true }
-"0x886D3DBC" = { }
-"0x886D3DDC" = { }
-"0x886D40EC" = { share_registers = true }
-"0x886D43A0" = { }
-"0x886D43B0" = { }
-"0x886D43BC" = { }
-"0x886D4AEC" = { share_registers = true }
-"0x886D4AFC" = { }
-"0x886D4C64" = { }
-"0x886D4C74" = { }
-"0x886D4C80" = { }
-"0x886D8FD8" = { share_registers = true }
-"0x886D8FE4" = { }
-"0x886EC648" = { share_registers = true }
-"0x886EC658" = { }
-"0x886EEB80" = { share_registers = true }
-"0x886EEB90" = { }
-"0x886EEBBC" = { }
-"0x886EEBCC" = { }
-"0x886EF11C" = { share_registers = true }
-"0x886EF128" = { }
-"0x886EF640" = { share_registers = true }
-"0x886EF650" = { }
-"0x886EF7A0" = { share_registers = true }
-"0x886EF7B0" = { }
-"0x88717CA4" = { share_registers = true }
-"0x88717CB4" = { }
-"0x887E3E18" = { }
-"0x8882B960" = { }
-"0x88841250" = { share_registers = true }
-"0x88841260" = { }
-"0x888437A8" = { }
-"0x88846278" = { }
-"0x88846280" = { }
-"0x88846288" = { }
-"0x88846298" = { }
-"0x888462A0" = { }
-"0x8884D958" = { }
-"0x8884D960" = { }
-"0x8884D968" = { }
-"0x8884D978" = { }
-"0x8884D980" = { }
-"0x8884D988" = { }
-"0x8884D990" = { }
-"0x8884DC18" = { }
-"0x8884DC20" = { }
-"0x8884DC30" = { }
-"0x8884DC38" = { }
-"0x8884DC40" = { }
-"0x8884E2B0" = { }
-"0x8884F578" = { }
-"0x888503D8" = { }
-"0x88853180" = { }
-"0x8885ED70" = { }
-"0x8885EEEC" = { }
-"0x888695B8" = { share_registers = true }
-"0x888695D0" = { }
-"0x8886C228" = { }
-"0x888F9B08" = { }
-"0x88906CA0" = { }
-"0x889B8178" = { }
-"0x889B81B0" = { }
-"0x889B8FE0" = { }
-"0x88A9B8B8" = { }
-"0x88AEBEB8" = { }
-"0x88B0E420" = { }
-"0x88B56A88" = { }
-"0x88B88420" = { }
-"0x88BBDA28" = { }
-"0x88BD78B8" = { }
-"0x88BF38D8" = { }
-"0x88C98A98" = { }
-"0x88E3B2E8" = { }
-"0x88E88220" = { }
-"0x88F11B40" = { }
-"0x88F11DC8" = { }
-"0x88F12600" = { }
-"0x88F2F580" = { }
-"0x88F7E058" = { }
-
-# True SEH funclets / split helpers / setjmp (audited via tools/read_before_write.py):
-"0x889954F0" = { share_registers = true }
+# Unregistered vtable/data-ref thunks found by tools/data_code_ptrs.py:
+"0x881A1FF8" = { }  # inside 881A1FE8, first word 2F040063, held at 0x880A0C50 0x88124108 0x
+"0x881EBA68" = { }  # inside 881EBA38, first word 3D40890C, held at 0x880F8ABC
+"0x881FC678" = { }  # inside 881FC668, first word 8163000C, held at 0x880FB8C8
+"0x882001E0" = { }  # inside 882001D8, first word 386386DC, held at 0x880FC894
+"0x8820BBE8" = { }  # inside 8820BBD8, first word 3863FFFC, held at 0x880FCD2C
+"0x8820CA48" = { }  # inside 8820CA40, first word 3863FFFC, held at 0x880FD284
+"0x88222A28" = { }  # inside 88222A18, first word 3863FFD0, held at 0x8810DC54
+"0x88222A40" = { }  # inside 88222A30, first word 3863C4F0, held at 0x8810DC9C
+"0x88222A58" = { }  # inside 88222A48, first word 3863FF88, held at 0x8810DC78
+"0x8822BE28" = { }  # inside 8822BE20, first word 80630004, table, held at 0x8810F994 0x8810
+"0x8822BE30" = { }  # inside 8822BE20, first word 80630004, table, held at 0x8810F998 0x8810
+"0x8822BE38" = { }  # inside 8822BE20, first word 80630004, scope, held at 0x8810F99C 0x8810
+"0x8822BE40" = { }  # inside 8822BE20, first word 80630004, scope, held at 0x8810F9A0
+"0x882353C0" = { }  # inside 882353B8, first word 3863FF20, held at 0x88111D68
+"0x88261138" = { }  # inside 88261118, first word 81630004, held at 0x8811E378
+"0x88284EA0" = { }  # inside 88284E98, first word 3863E774, held at 0x881284C8
+"0x88284EA8" = { }  # inside 88284E98, first word 3863FFEC, held at 0x8812848C
+"0x882881B8" = { }  # inside 882881B0, first word 3863FFD4, held at 0x8812A94C
+"0x88288250" = { }  # inside 88288248, first word 3863FF8C, held at 0x8812AB20
+"0x882B82E0" = { }  # inside 882B82C8, first word 3863FFF0, held at 0x88132FE8
+"0x882E7980" = { }  # inside 882E7970, first word 3D608814, held at 0x8813B5E4
+"0x882F9798" = { }  # inside 882F9770, first word 81630004, held at 0x8813D160
+"0x882F97C0" = { }  # inside 882F97AC, first word 80630004, held at 0x8813D164
+"0x882F97F0" = { }  # inside 882F97D8, first word 80630004, held at 0x8813D16C
+"0x88303780" = { }  # inside 88303778, first word 3863FFF4, held at 0x8813D798 0x8813DAE0
+"0x88303788" = { }  # inside 88303778, first word 3863FE98, held at 0x8813D700
+"0x88303798" = { }  # inside 88303790, first word 3863FFF4, held at 0x8813D784 0x8813DACC
+"0x883037A0" = { }  # inside 88303790, first word 3884FFF4, held at 0x8813D7A4 0x8813DAEC
+"0x883037A8" = { }  # inside 88303790, first word 3863FE94, held at 0x8813D760
+"0x883037B8" = { }  # inside 883037B0, first word 3863FFF4, held at 0x8813D80C 0x8813DB54
+"0x883037C0" = { }  # inside 883037B0, first word 3863FFF4, held at 0x8813D7D8 0x8813DB20
+"0x883037D0" = { }  # inside 883037C8, first word 3863FFF4, held at 0x8813D7E8 0x8813DB30
+"0x883037D8" = { }  # inside 883037C8, first word 3863FE8C, held at 0x8813D768
+"0x8832C9A0" = { }  # inside 8832C980, first word 3863FFCC, held at 0x8813D800 0x8813DB48
+"0x883F06D0" = { }  # inside 883F06B0, first word 81630000, held at 0x8800A52C 0x8800B49C 0x
+"0x884D2090" = { }  # inside 884D2078, first word 81630000, held at 0x8810E9B8
+"0x884EFD10" = { }  # inside 884EFCA0, first word 81430CF0, held at 0x8800A8B8
+"0x884F6448" = { }  # inside 884F6438, first word 81630000, held at 0x8800AA74 0x8800AC5C 0x
+"0x88516E00" = { }  # inside 88516D90, first word 81430CE0, held at 0x8800AAB0 0x8800AC98 0x
+"0x88520520" = { }  # inside 88520510, first word 81630000, held at 0x8800C418 0x8800C460 0x
+"0x88534AC8" = { }  # inside 88534A90, first word 80A40040, held at 0x8800DD24 0x880FEF64 0x
+"0x885D6718" = { }  # inside 885D6668, first word 81630000, held at 0x8800A530 0x8800B4A0 0x
+"0x8866D6F8" = { }  # inside 8866D6E8, first word 81630000, held at 0x8802BBF0 0x8802BE78 0x
+"0x8866D9D8" = { }  # inside 8866D9B0, first word 81630000, table, held at 0x8802BDB4 0x8802
+"0x8866DA00" = { }  # inside 8866D9B0, first word 81630000, table, held at 0x8802BDB8 0x8802
+"0x8866DA28" = { }  # inside 8866D9B0, first word 81630000, table, held at 0x8802BDBC 0x8802
+"0x8866DA50" = { }  # inside 8866D9B0, first word 81630000, scope, held at 0x8802BDC0 0x8802
+"0x8866DE70" = { }  # inside 8866DE50, first word 81630000, held at 0x8802BDF4 0x8802C07C
+"0x887F46C8" = { }  # inside 887F4698, first word 54AA063E, held at 0x8805B65C 0x8805B6EC
+"0x8883BF48" = { }  # inside 8883BE80, first word 814300E4, held at 0x880611B4 0x88061224 0x
+"0x88853EE8" = { }  # inside 88853EE0, first word 3863FFF8, held at 0x880698F4
+"0x88856988" = { }  # inside 88856980, first word 3863FFFC, held at 0x880699D8 0x88069AF0 0x
+"0x88856990" = { }  # inside 88856980, first word 3863FFFC, held at 0x88069998 0x88069AB0 0x
+"0x8885DE10" = { }  # inside 8885DE08, first word 3863FFFC, held at 0x8806999C 0x88069AB4 0x
+"0x8885DE18" = { }  # inside 8885DE08, first word 3863FFFC, table, held at 0x880699C0 0x8806
+"0x8885DE20" = { }  # inside 8885DE08, first word 3863FFFC, table, held at 0x880699BC 0x8806
+"0x8885DE28" = { }  # inside 8885DE08, first word 3863FFFC, held at 0x88069DE4
+"0x8885DE38" = { }  # inside 8885DE30, first word 3863FFFC, scope, held at 0x88069DD0 0x8806
+"0x8885DE40" = { }  # inside 8885DE30, first word 3863FFFC, held at 0x88069DC8 0x88069E38
+"0x8885DE48" = { }  # inside 8885DE30, first word 3863FFFC, held at 0x880699A0 0x88069AB8 0x
+"0x8885DE50" = { }  # inside 8885DE30, first word 3863FFFC, held at 0x88069D98 0x88069E08
+"0x8885DE58" = { }  # inside 8885DE30, first word 3863FFFC, table, held at 0x880699B0 0x8806
+"0x8885DE60" = { }  # inside 8885DE30, first word 3863FFFC, table, held at 0x880699AC 0x8806
+"0x8885E190" = { }  # inside 8885E188, first word 3863FFFC, held at 0x88069E54
+"0x8885E1A0" = { }  # inside 8885E198, first word 3863FFFC, table, held at 0x880699E0 0x8806
+"0x8885E1A8" = { }  # inside 8885E198, first word 3863FFFC, held at 0x880699B8 0x88069AD0 0x
+"0x8885E1B0" = { }  # inside 8885E198, first word 3863FFFC, table, held at 0x880699DC 0x8806
+"0x8885E1B8" = { }  # inside 8885E198, first word 3863FFFC, held at 0x880699A8 0x88069AC0 0x
+"0x8885E7F8" = { }  # inside 8885E7E0, first word 81630048, held at 0x88069F74
+"0x8885F940" = { }  # inside 8885F938, first word 3863FFF0, held at 0x88069F0C
+"0x888607C8" = { }  # inside 888607C0, first word 3863FFE0, held at 0x88069FD0
+"0x888635D8" = { }  # inside 88863520, first word A1630028, held at 0x8806A1B8
+"0x8887C8F0" = { }  # inside 8887C8E0, first word 3863FFFC, held at 0x8806E150 0x8806E250
+"0x8890A138" = { }  # inside 8890A130, first word 38630010, held at 0x8808C474
+"0x889172D0" = { }  # inside 88917290, first word 81630000, held at 0x8806E310
+"0x889CC020" = { }  # inside 889CC010, first word 4E800020, held at 0x8813CC2C
+"0x889CC058" = { }  # inside 889CC028, first word 3563FFFC, held at 0x8813CC40
+"0x889CCE88" = { }  # inside 889CCE78, first word 4E800020, held at 0x8813CBDC
+"0x88B2DBC8" = { }  # inside 88B2DBB8, first word 816300D0, held at 0x8812D3E8
+"0x88B73D68" = { }  # inside 88B73D58, first word 7C691B78, held at 0x88129D54
+"0x88BA2F58" = { }  # inside 88BA2F20, first word 4E800020, held at 0x881277A8
+"0x88BDAEF0" = { }  # inside 88BDAEC0, first word 81630008, held at 0x881252CC
+"0x88BF61E8" = { }  # inside 88BF61D0, first word 4E800020, held at 0x881240C8
+"0x88C12940" = { }  # inside 88C12930, first word 816300CC, held at 0x88121C30
+"0x88CBD458" = { }  # inside 88CBD348, first word 4E800020, held at 0x88118DA0
+"0x88CD3208" = { }  # inside 88CD31F8, first word 81230138, held at 0x88117154
+"0x88D0F900" = { }  # inside 88D0F860, first word 3D60890C, held at 0x88112E2C
+"0x88E6DDC8" = { }  # inside 88E6DDB8, first word 3D608810, held at 0x880FA980
+"0x88EBC238" = { }  # inside 88EBC218, first word 81630000, held at 0x880F8790
+"0x88F45B00" = { }  # inside 88F45AE8, first word 89640030, held at 0x8906ABD0 0x8906ADE0
+"0x88F45DF8" = { }  # inside 88F45DC0, first word 89240016, held at 0x8906AB40
+"0x88F46630" = { }  # inside 88F46618, first word 39401065, held at 0x8906AA50
+"0x88F62D70" = { }  # inside 88F62D48, first word 4E800020, held at 0x880F0134
+"0x88FBA8D8" = { }  # inside 88FBA8C8, first word 4E800020, held at 0x88128FD4

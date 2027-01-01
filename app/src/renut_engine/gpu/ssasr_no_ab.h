@@ -11,4 +11,5 @@ struct NoAbWord {
 };
 inline constexpr NoAbWord g_ab_off{};
 inline constexpr int g_ab_off_plain = 0;
+inline constexpr int g_ab_off_kept = 0;  // port 2136
 }  // namespace banjo::renut_gpu

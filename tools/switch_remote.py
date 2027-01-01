@@ -26,6 +26,7 @@ console run needs the console owner's word first.
   put LOCAL REMOTE           ftp upload (overwrites a file of that name in the folder)
   append LOCAL REMOTE        ftp append (APPE): LOCAL's bytes added at the end of REMOTE in the folder
   mv REMOTE NEW              ftp rename inside the port's folder; refused when NEW exists (it would be replaced)
+  mkdir REMOTE               a new folder inside the port's folder (one that exists is left as it is)
   rm REMOTE SIZE             ftp delete of one file of the port's folder, only when the card's file is exactly SIZE
                              bytes (a folder, another size or a missing file is refused); the owner's word first
   raw "CMD ..."              a sys-botbase command as it is, the reply printed
@@ -445,7 +446,7 @@ def main():
             sys.exit('refused: %s is %d bytes, not %d' % (remote, sizes[name], want))
         ftp_retry(host, lambda f: f.delete(remote), tries=1)
         print('deleted', remote, want, 'bytes')
-    elif cmd in ('ls', 'get', 'put', 'mv', 'append'):
+    elif cmd in ('ls', 'get', 'put', 'mv', 'mkdir', 'append'):
         # Refused before any connection is made: the card path is rest[1] for put and append, rest[0] for the others (both
         # for mv).
         sd_path(rest[1] if cmd in ('put', 'append') else (rest[0] if rest else ''))
@@ -459,12 +460,23 @@ def main():
         elif cmd == 'get':
             remote = sd_path(rest[0])
             local = rest[1] if len(rest) > 1 else os.path.basename(remote.rstrip('/')) or 'root'
+            # Port 2175 (found by pgr4-nx): a file was listed as a folder first, which failed only after every try: about 21 s before each
+            # file's first byte. The folder it lies in says what it is, and its size.
+            beside, name = {}, remote.rstrip('/').rsplit('/', 1)[-1]
+            if rest[0].strip('/'):
+                try:
+                    beside = ftp_sizes(host, remote.rstrip('/').rsplit('/', 1)[0])
+                except Exception:
+                    pass  # (asked as a folder below)
             try:
-                sizes = ftp_sizes(host, remote)
+                sizes = None if name in beside else ftp_sizes(host, remote)
             except Exception:
                 sizes = None  # not a folder: one file
             if sizes is None:
-                print(local, ftp_get_file(host, remote, local), 'bytes')
+                got = ftp_get_file(host, remote, local)
+                if beside.get(name, got) != got:
+                    sys.exit('get: %s has %d bytes here, %d on the card' % (local, got, beside[name]))
+                print(local, got, 'bytes')
             else:
                 os.makedirs(local, exist_ok=True)
                 failed = []
@@ -509,6 +521,18 @@ def main():
                 sys.exit('refused: %s exists (a rename over it would replace it)' % dst)
             ftp_retry(host, lambda f: f.rename(src, dst))
             print('renamed', src, '->', dst)
+        elif cmd == 'mkdir':
+            # banjo-nx (2026-12-29): a new folder inside the port's folder (the path checked like every other): a test plays a copy of the
+            # save in a folder of its own, the player's renamed beside it. One that exists is left as it is.
+            path = sd_path(rest[0])
+            parent, name = posixpath.split(path)
+            listed = []
+            ftp_retry(host, lambda f: (listed.clear(), f.cwd(parent), f.retrlines('NLST', listed.append)))
+            if any(posixpath.basename(n.rstrip('/')) == name for n in listed):
+                print('there already', path)
+            else:
+                ftp_retry(host, lambda f: f.mkd(path))
+                print('made', path)
     else:
         sys.exit('unknown command %s' % cmd)
 

@@ -1,10 +1,10 @@
 // tdu2-nx: Round 6 Internal Engine Native Rewrites (+23.1% of ALL real-Switch TDU2 guest execution!):
-//   1. sub_886DB588 (12.264%, #1 hotspot!) - XDK LDI::DecodeAlignedBlock (XMemDecompress LZX aligned block decoder)
-//   2. sub_886DAE28 ( 1.004%, #11 hotspot) - XDK LDI::DecodeVerbatimBlock (XMemDecompress LZX verbatim block decoder)
-//   3. sub_889CD3F8 ( 7.255%, #3 hotspot!) - Eden edRender Command Buffer Dispatcher (direct jump-table switch)
-//   4. sub_882DE928 ( 1.322%, #9 hotspot!) - Eden RenderStateCache::FlushDirtyShaderConstants (NEON + direct inline)
-//   5. sub_881CB6F0 ( 1.221%, #10 hotspot) - TransformVec3 + SphereInFrustum (inline NEON/float frustum cull)
-//   6. sub_889DA738                        - SphereInFrustum standalone native
+//   1. sub_886EBC98 (12.264%, #1 hotspot!) - XDK LDI::DecodeAlignedBlock (XMemDecompress LZX aligned block decoder)
+//   2. sub_886EB538 ( 1.004%, #11 hotspot) - XDK LDI::DecodeVerbatimBlock (XMemDecompress LZX verbatim block decoder)
+//   3. sub_889E3BA0 ( 7.255%, #3 hotspot!) - Eden edRender Command Buffer Dispatcher (direct jump-table switch)
+//   4. sub_882EA510 ( 1.322%, #9 hotspot!) - Eden RenderStateCache::FlushDirtyShaderConstants (NEON + direct inline)
+//   5. sub_881CC9C8 ( 1.221%, #10 hotspot) - TransformVec3 + SphereInFrustum (inline NEON/float frustum cull)
+//   6. sub_889F0000                        - SphereInFrustum standalone native
 // Combined with tdu2_dll_natives.h (19.2%), >42% of ALL TestDrive2_DLL guest execution now runs as native ARM64!
 #pragma once
 
@@ -17,87 +17,87 @@
 #include <arm_neon.h>
 #endif
 
-// Forward declarations for edRender command buffer dispatcher (sub_889CD3F8) and helpers.
-DECLARE_REX_FUNC(sub_889BBFB0);
-DECLARE_REX_FUNC(sub_889CD350);
+// Forward declarations for edRender command buffer dispatcher (sub_889E3BA0) and helpers.
+DECLARE_REX_FUNC(sub_889D0B18);
+DECLARE_REX_FUNC(sub_889E3AF8);
 DECLARE_REX_FUNC(RtlLeaveCriticalSection);
-DECLARE_REX_FUNC(sub_8839B768);
-DECLARE_REX_FUNC(sub_8839B840);
+DECLARE_REX_FUNC(sub_883A82C8);
+DECLARE_REX_FUNC(sub_883A83A0);
 
-// All 70 edRender opcode handlers from dispatch table 0x880B6A00.
-DECLARE_REX_FUNC(sub_889BD330);
-DECLARE_REX_FUNC(sub_889BB628);
-DECLARE_REX_FUNC(sub_889BB5F0);
-DECLARE_REX_FUNC(sub_889BB5B8);
-DECLARE_REX_FUNC(sub_889BB598);
-DECLARE_REX_FUNC(sub_889BB560);
-DECLARE_REX_FUNC(sub_889BB528);
-DECLARE_REX_FUNC(sub_889BC838);
-DECLARE_REX_FUNC(sub_889BC7A0);
-DECLARE_REX_FUNC(sub_889BCB10);
-DECLARE_REX_FUNC(sub_889BD1D0);
-DECLARE_REX_FUNC(sub_889BCAF0);
-DECLARE_REX_FUNC(sub_889BCAD0);
-DECLARE_REX_FUNC(sub_889BD548);
-DECLARE_REX_FUNC(sub_889BC040);
-DECLARE_REX_FUNC(sub_889BB908);
-DECLARE_REX_FUNC(sub_889BB8D8);
-DECLARE_REX_FUNC(sub_889BC750);
-DECLARE_REX_FUNC(sub_889BD378);
-DECLARE_REX_FUNC(sub_889BC8D0);
-DECLARE_REX_FUNC(sub_889BD360);
-DECLARE_REX_FUNC(sub_889BD3D8);
-DECLARE_REX_FUNC(sub_889BB738);
-DECLARE_REX_FUNC(sub_889BB730);
-DECLARE_REX_FUNC(sub_889BD5A0);
-DECLARE_REX_FUNC(sub_889BD030);
-DECLARE_REX_FUNC(sub_889BE0F8);
-DECLARE_REX_FUNC(sub_889BD350);
-DECLARE_REX_FUNC(sub_889BB878);
-DECLARE_REX_FUNC(sub_889BC700);
-DECLARE_REX_FUNC(sub_889BD348);
-DECLARE_REX_FUNC(sub_889BD558);
-DECLARE_REX_FUNC(sub_889BB840);
-DECLARE_REX_FUNC(sub_889BD490);
-DECLARE_REX_FUNC(sub_889BBDC8);
-DECLARE_REX_FUNC(sub_889BCF08);
-DECLARE_REX_FUNC(sub_889BC520);
-DECLARE_REX_FUNC(sub_889BB758);
-DECLARE_REX_FUNC(sub_889BB880);
-DECLARE_REX_FUNC(sub_889BBD70);
-DECLARE_REX_FUNC(sub_889BC4D8);
-DECLARE_REX_FUNC(sub_889BC058);
-DECLARE_REX_FUNC(sub_889BD270);
-DECLARE_REX_FUNC(sub_889BDCF8);
-DECLARE_REX_FUNC(sub_889BD1E8);
-DECLARE_REX_FUNC(sub_889BCB68);
-DECLARE_REX_FUNC(sub_889BB950);
-DECLARE_REX_FUNC(sub_889BB460);
-DECLARE_REX_FUNC(sub_889BB4C8);
-DECLARE_REX_FUNC(sub_889BB1B0);
-DECLARE_REX_FUNC(sub_889BC618);
-DECLARE_REX_FUNC(sub_889BD468);
-DECLARE_REX_FUNC(sub_889BB698);
-DECLARE_REX_FUNC(sub_889BDC20);
-DECLARE_REX_FUNC(sub_889BDC08);
-DECLARE_REX_FUNC(sub_889BDD80);
-DECLARE_REX_FUNC(sub_889BE018);
-DECLARE_REX_FUNC(sub_889BE270);
-DECLARE_REX_FUNC(sub_889BDD60);
-DECLARE_REX_FUNC(sub_889BDFF8);
-DECLARE_REX_FUNC(sub_889BDED0);
-DECLARE_REX_FUNC(sub_889BE110);
-DECLARE_REX_FUNC(sub_889BDAC8);
-DECLARE_REX_FUNC(sub_889BE7B0);
-DECLARE_REX_FUNC(sub_889BD610);
-DECLARE_REX_FUNC(sub_889BD600);
-DECLARE_REX_FUNC(sub_889BDAF8);
-DECLARE_REX_FUNC(sub_889BDC80);
-DECLARE_REX_FUNC(sub_889BDC38);
-DECLARE_REX_FUNC(sub_889BDE58);
-DECLARE_REX_FUNC(sub_889BD8D8);
-DECLARE_REX_FUNC(sub_889BD958);
-DECLARE_REX_FUNC(sub_889BDDD8);
+// All 73 edRender opcode handlers from Mandatory 04 dispatch table 0x880B7758.
+DECLARE_REX_FUNC(sub_889CFD18);
+DECLARE_REX_FUNC(sub_889CFFC8);
+DECLARE_REX_FUNC(sub_889D0030);
+DECLARE_REX_FUNC(sub_889D0090);
+DECLARE_REX_FUNC(sub_889D00C8);
+DECLARE_REX_FUNC(sub_889D0100);
+DECLARE_REX_FUNC(sub_889D0120);
+DECLARE_REX_FUNC(sub_889D0158);
+DECLARE_REX_FUNC(sub_889D0190);
+DECLARE_REX_FUNC(sub_889D0200);
+DECLARE_REX_FUNC(sub_889D0298);
+DECLARE_REX_FUNC(sub_889D02A0);
+DECLARE_REX_FUNC(sub_889D02C0);
+DECLARE_REX_FUNC(sub_889D03A8);
+DECLARE_REX_FUNC(sub_889D03E0);
+DECLARE_REX_FUNC(sub_889D03E8);
+DECLARE_REX_FUNC(sub_889D0440);
+DECLARE_REX_FUNC(sub_889D0470);
+DECLARE_REX_FUNC(sub_889D04B8);
+DECLARE_REX_FUNC(sub_889D08D8);
+DECLARE_REX_FUNC(sub_889D0930);
+DECLARE_REX_FUNC(sub_889D0BA8);
+DECLARE_REX_FUNC(sub_889D0BC0);
+DECLARE_REX_FUNC(sub_889D1040);
+DECLARE_REX_FUNC(sub_889D1088);
+DECLARE_REX_FUNC(sub_889D1180);
+DECLARE_REX_FUNC(sub_889D1268);
+DECLARE_REX_FUNC(sub_889D12B8);
+DECLARE_REX_FUNC(sub_889D1308);
+DECLARE_REX_FUNC(sub_889D13A0);
+DECLARE_REX_FUNC(sub_889D1438);
+DECLARE_REX_FUNC(sub_889D1638);
+DECLARE_REX_FUNC(sub_889D1658);
+DECLARE_REX_FUNC(sub_889D1678);
+DECLARE_REX_FUNC(sub_889D16D0);
+DECLARE_REX_FUNC(sub_889D1A70);
+DECLARE_REX_FUNC(sub_889D1B98);
+DECLARE_REX_FUNC(sub_889D1D38);
+DECLARE_REX_FUNC(sub_889D1D50);
+DECLARE_REX_FUNC(sub_889D1DD8);
+DECLARE_REX_FUNC(sub_889D1E98);
+DECLARE_REX_FUNC(sub_889D1EB0);
+DECLARE_REX_FUNC(sub_889D1EB8);
+DECLARE_REX_FUNC(sub_889D1EC8);
+DECLARE_REX_FUNC(sub_889D1EE0);
+DECLARE_REX_FUNC(sub_889D1F40);
+DECLARE_REX_FUNC(sub_889D1FD0);
+DECLARE_REX_FUNC(sub_889D1FF8);
+DECLARE_REX_FUNC(sub_889D20B0);
+DECLARE_REX_FUNC(sub_889D20C0);
+DECLARE_REX_FUNC(sub_889D2108);
+DECLARE_REX_FUNC(sub_889D2168);
+DECLARE_REX_FUNC(sub_889D2178);
+DECLARE_REX_FUNC(sub_889D2440);
+DECLARE_REX_FUNC(sub_889D24C0);
+DECLARE_REX_FUNC(sub_889D2630);
+DECLARE_REX_FUNC(sub_889D2660);
+DECLARE_REX_FUNC(sub_889D2770);
+DECLARE_REX_FUNC(sub_889D2788);
+DECLARE_REX_FUNC(sub_889D27A0);
+DECLARE_REX_FUNC(sub_889D27E8);
+DECLARE_REX_FUNC(sub_889D2860);
+DECLARE_REX_FUNC(sub_889D28C8);
+DECLARE_REX_FUNC(sub_889D28E8);
+DECLARE_REX_FUNC(sub_889D2940);
+DECLARE_REX_FUNC(sub_889D29C0);
+DECLARE_REX_FUNC(sub_889D2A38);
+DECLARE_REX_FUNC(sub_889D2B60);
+DECLARE_REX_FUNC(sub_889D2B80);
+DECLARE_REX_FUNC(sub_889D2C60);
+DECLARE_REX_FUNC(sub_889D2C78);
+DECLARE_REX_FUNC(sub_889D2DD8);
+DECLARE_REX_FUNC(sub_889D3318);
 
 namespace tdu2::natives {
 
@@ -176,10 +176,10 @@ namespace lzx_detail {
 }  // namespace lzx_detail
 
 // -----------------------------------------------------------------------------
-// 1. sub_886DB588 (12.264% - #1 HOTTEST FUNCTION IN TDU2!):
+// 1. sub_886EBC98 (12.264% - #1 HOTTEST FUNCTION IN TDU2!):
 //    XDK LDI::DecodeAlignedBlock (LZX aligned-offset Huffman block decoder)
 // -----------------------------------------------------------------------------
-inline bool n_886DB588(PPCContext& ctx, uint8_t* base) {
+inline bool n_886EBC98(PPCContext& ctx, uint8_t* base) {
   const uint32_t s_ea = ctx.r3.u32;
   const int32_t orig_pos = ctx.r4.s32;
   const int32_t len = ctx.r5.s32;
@@ -324,10 +324,10 @@ inline bool n_886DB588(PPCContext& ctx, uint8_t* base) {
 }
 
 // -----------------------------------------------------------------------------
-// 2. sub_886DAE28 (1.004% - #11 hotspot):
+// 2. sub_886EB538 (1.004% - #11 hotspot):
 //    XDK LDI::DecodeVerbatimBlock (LZX verbatim Huffman block decoder)
 // -----------------------------------------------------------------------------
-inline bool n_886DAE28(PPCContext& ctx, uint8_t* base) {
+inline bool n_886EB538(PPCContext& ctx, uint8_t* base) {
   const uint32_t s_ea = ctx.r3.u32;
   const int32_t orig_pos = ctx.r4.s32;
   const int32_t len = ctx.r5.s32;
@@ -462,115 +462,118 @@ inline bool n_886DAE28(PPCContext& ctx, uint8_t* base) {
 }
 
 // -----------------------------------------------------------------------------
-// 3. sub_882DE928 (1.322% - #9 hotspot):
-//    Eden RenderStateCache::FlushDirtyShaderConstants (NEON scan + direct inline n_8839B768/840)
+// 3. sub_882EA510 (Mandatory 04; was sub_882EA510):
+//    Eden RenderStateCache::FlushDirtyShaderConstants (64x 4-reg block dirty array,
+//    NEON scan + direct inline n_883A82C8 / n_883A83A0).
+//    Mandatory 04 layout: max_vs=+980, min_vs=+984, max_ps=+988, min_ps=+992,
+//    VS dirty[64]=+460, PS dirty[64]=+720, VS const[256]=+1008, PS const[256]=+5104.
 // -----------------------------------------------------------------------------
-inline bool n_882DE928(PPCContext& ctx, uint8_t* base) {
+[[gnu::always_inline]] inline bool n_882EA510(PPCContext& ctx, uint8_t* base) {
   const uint32_t cache_ea = ctx.r3.u32;
-  if (cache_ea == 0u || !detail::Straight(cache_ea, 10800u)) return false;
+  if (cache_ea == 0u || !detail::Straight(cache_ea, 9300u)) return false;
 
   uint8_t* const cp = detail::Raw(base, cache_ea);
   const uint32_t dev_ea = detail::Ld32(cp + 16u);
-  const uint32_t max_vs = detail::Ld32(cp + 2516u);
-  const uint32_t min_vs = detail::Ld32(cp + 2520u);
-  const uint32_t max_ps = detail::Ld32(cp + 2524u);
-  const uint32_t min_ps = detail::Ld32(cp + 2528u);
+  const uint32_t max_vs = detail::Ld32(cp + 980u);
+  const uint32_t min_vs = detail::Ld32(cp + 984u);
+  const uint32_t max_ps = detail::Ld32(cp + 988u);
+  const uint32_t min_ps = detail::Ld32(cp + 992u);
 
-  // Flush dirty VS float constants (dirty[i] at +460 + i*4, consts at +2544 + i*16)
-  if (min_vs <= max_vs && max_vs < 256u) {
+  // Flush dirty VS 4-register blocks (dirty[blk] at +460 + blk*4, consts at +1008 + reg*16)
+  if (min_vs <= max_vs && max_vs < 64u) {
     uint32_t* const dirty = reinterpret_cast<uint32_t*>(cp + 460u);
     constexpr uint32_t kOneBE = 0x01000000u;
-    uint32_t i = min_vs;
-    while (i <= max_vs) {
+    uint32_t blk = min_vs;
+    while (blk <= max_vs) {
 #if defined(__aarch64__)
-      while (i + 4u <= max_vs && vmaxvq_u32(vld1q_u32(dirty + i)) == 0u) {
-        i += 4u;
+      while (blk + 4u <= max_vs && vmaxvq_u32(vld1q_u32(dirty + blk)) == 0u) {
+        blk += 4u;
       }
 #endif
-      if (dirty[i] != kOneBE) {
-        ++i;
+      if (dirty[blk] != kOneBE) {
+        ++blk;
         continue;
       }
-      const uint32_t start = i;
-      dirty[i++] = 0u;
-      while (i <= max_vs + 1u && dirty[i] == kOneBE) {
-        dirty[i++] = 0u;
+      const uint32_t start_blk = blk;
+      dirty[blk++] = 0u;
+      while (blk <= max_vs + 1u && blk < 64u && dirty[blk] == kOneBE) {
+        dirty[blk++] = 0u;
       }
-      const uint32_t count = i - start;
-      detail::CardRange(base, cache_ea + 460u + start * 4u, count * 4u);
+      const uint32_t n_blks = blk - start_blk;
+      detail::CardRange(base, cache_ea + 460u + start_blk * 4u, n_blks * 4u);
 
-      const uint32_t lo_blk = start >> 2;
-      const uint32_t hi_blk = (start + count - 1u) >> 2;
-      const uint32_t span = (hi_blk - lo_blk) > 63u ? 63u : (hi_blk - lo_blk);
-      const uint64_t mask = (uint64_t(int64_t(0x8000000000000000ull) >> span)) >> lo_blk;
+      const uint32_t start_reg = start_blk << 2;
+      const uint32_t count = n_blks << 2;
+      const uint32_t span = (n_blks - 1u) > 63u ? 63u : (n_blks - 1u);
+      const uint64_t mask = (uint64_t(int64_t(0x8000000000000000ull) >> span)) >> start_blk;
 
       ctx.r3.u64 = dev_ea;
-      ctx.r4.u64 = start;
-      ctx.r5.u64 = cache_ea + 2544u + start * 16u;
+      ctx.r4.u64 = start_reg;
+      ctx.r5.u64 = cache_ea + 1008u + start_reg * 16u;
       ctx.r6.u64 = count;
       ctx.r7.u64 = mask;
-      if (!n_8839B768(ctx, base)) [[unlikely]] {
-        ::__imp__sub_8839B768(ctx, base);
+      if (!n_883A82C8(ctx, base)) [[unlikely]] {
+        ::__imp__sub_883A82C8(ctx, base);
       }
     }
   }
 
-  // Flush dirty PS float constants (dirty[i] at +1488 + i*4, consts at +6640 + i*16)
-  if (min_ps <= max_ps && max_ps < 256u) {
-    uint32_t* const dirty = reinterpret_cast<uint32_t*>(cp + 1488u);
+  // Flush dirty PS 4-register blocks (dirty[blk] at +720 + blk*4, consts at +5104 + reg*16)
+  if (min_ps <= max_ps && max_ps < 64u) {
+    uint32_t* const dirty = reinterpret_cast<uint32_t*>(cp + 720u);
     constexpr uint32_t kOneBE = 0x01000000u;
-    uint32_t i = min_ps;
-    while (i <= max_ps) {
+    uint32_t blk = min_ps;
+    while (blk <= max_ps) {
 #if defined(__aarch64__)
-      while (i + 4u <= max_ps && vmaxvq_u32(vld1q_u32(dirty + i)) == 0u) {
-        i += 4u;
+      while (blk + 4u <= max_ps && vmaxvq_u32(vld1q_u32(dirty + blk)) == 0u) {
+        blk += 4u;
       }
 #endif
-      if (dirty[i] != kOneBE) {
-        ++i;
+      if (dirty[blk] != kOneBE) {
+        ++blk;
         continue;
       }
-      const uint32_t start = i;
-      dirty[i++] = 0u;
-      while (i <= max_ps + 1u && dirty[i] == kOneBE) {
-        dirty[i++] = 0u;
+      const uint32_t start_blk = blk;
+      dirty[blk++] = 0u;
+      while (blk <= max_ps + 1u && blk < 64u && dirty[blk] == kOneBE) {
+        dirty[blk++] = 0u;
       }
-      const uint32_t count = i - start;
-      detail::CardRange(base, cache_ea + 1488u + start * 4u, count * 4u);
+      const uint32_t n_blks = blk - start_blk;
+      detail::CardRange(base, cache_ea + 720u + start_blk * 4u, n_blks * 4u);
 
-      const uint32_t lo_blk = start >> 2;
-      const uint32_t hi_blk = (start + count - 1u) >> 2;
-      const uint32_t span = (hi_blk - lo_blk) > 63u ? 63u : (hi_blk - lo_blk);
-      const uint64_t mask = (uint64_t(int64_t(0x8000000000000000ull) >> span)) >> lo_blk;
+      const uint32_t start_reg = start_blk << 2;
+      const uint32_t count = n_blks << 2;
+      const uint32_t span = (n_blks - 1u) > 63u ? 63u : (n_blks - 1u);
+      const uint64_t mask = (uint64_t(int64_t(0x8000000000000000ull) >> span)) >> start_blk;
 
       ctx.r3.u64 = dev_ea;
-      ctx.r4.u64 = start;
-      ctx.r5.u64 = cache_ea + 6640u + start * 16u;
+      ctx.r4.u64 = start_reg;
+      ctx.r5.u64 = cache_ea + 5104u + start_reg * 16u;
       ctx.r6.u64 = count;
       ctx.r7.u64 = mask;
-      if (!n_8839B840(ctx, base)) [[unlikely]] {
-        ::__imp__sub_8839B840(ctx, base);
+      if (!n_883A83A0(ctx, base)) [[unlikely]] {
+        ::__imp__sub_883A83A0(ctx, base);
       }
     }
   }
 
-  detail::St32(cp + 2516u, 0u);
-  detail::St32(cp + 2520u, 256u);
-  detail::St32(cp + 2524u, 0u);
-  detail::St32(cp + 2528u, 256u);
-  detail::CardRange(base, cache_ea + 2516u, 16u);
+  detail::St32(cp + 980u, 0u);
+  detail::St32(cp + 984u, 64u);
+  detail::St32(cp + 988u, 0u);
+  detail::St32(cp + 992u, 64u);
+  detail::CardRange(base, cache_ea + 980u, 16u);
   return true;
 }
 
 // -----------------------------------------------------------------------------
-// 4 & 5. sub_889DA738 (SphereInFrustum) & sub_881CB6F0 (1.221% - TransformVec3 + SphereInFrustum)
+// 4 & 5. sub_889F0000 (SphereInFrustum) & sub_881CC9C8 (1.221% - TransformVec3 + SphereInFrustum)
 // -----------------------------------------------------------------------------
 namespace frustum_detail {
 
 [[gnu::always_inline]] inline uint32_t SphereInFrustum(const uint8_t* cam, float px, float py,
                                                        float pz, float rad) {
   if (cam[544u] == 0u) {
-    // Perspective frustum (bit-exact translation of sub_889DA738 L13..L100)
+    // Perspective frustum (bit-exact translation of sub_889F0000 L13..L100)
     const float near_d = lzx_detail::LdF32P(cam + 192u);
     if ((rad - pz) < near_d) return 0u;
     const float far_d = lzx_detail::LdF32P(cam + 196u);
@@ -605,7 +608,7 @@ namespace frustum_detail {
     if (dy > rad) return 0u;
     return 2u;
   } else {
-    // Ortho frustum (bit-exact translation of sub_889DA738 L101..L167, const 0.5f @ 0x880E4970)
+    // Ortho frustum (bit-exact translation of sub_889F0000 L101..L167, const 0.5f @ 0x880E4970)
     const float hx = lzx_detail::LdF32P(cam + 212u) * 0.5f;
     const float hy = lzx_detail::LdF32P(cam + 216u) * 0.5f;
     const float x_hi = px + rad;
@@ -618,9 +621,24 @@ namespace frustum_detail {
   }
 }
 
+// tdu2-nx (tdu2_zoom_skip_border): whether a sphere is wholly in the border the screen zoom crops. The picture's own
+// camera only, told by its 16:9 shape: not the shadows' (ortho), the cars' reflections' or a mirror's. Exact distances to
+// the visible part's side planes, so nothing that reaches it is dropped.
+[[gnu::always_inline]] inline bool InZoomBorder(const uint8_t* cam, float px, float py, float pz, float rad) {
+  const auto* t = gfx::GetTweaks();
+  if (!t || (t->zoom_reach_x == 1.0f && t->zoom_reach_y == 1.0f) || cam[544u] != 0u) return false;
+  const float shape = lzx_detail::LdF32P(cam + 224u);  // height / width
+  if (!(shape >= 0.546875f && shape < 0.578125f)) return false;
+  const float tan_y = lzx_detail::LdF32P(cam + 236u);
+  const float bx = t->zoom_reach_x * tan_y, by = t->zoom_reach_y * tan_y;
+  const float dx = std::fma(bx, pz, std::fabs(px) * shape), dy = std::fma(by, pz, std::fabs(py));
+  const float r2 = rad * rad;
+  return (dx > 0.0f && dx * dx > (bx * bx + shape * shape) * r2) || (dy > 0.0f && dy * dy > (by * by + 1.0f) * r2);
+}
+
 }  // namespace frustum_detail
 
-inline bool n_889DA738(PPCContext& ctx, uint8_t* base) {
+inline bool n_889F0000(PPCContext& ctx, uint8_t* base) {
   const uint32_t cam_ea = ctx.r3.u32;
   const uint32_t pt_ea = ctx.r4.u32;
   if (cam_ea == 0u || pt_ea == 0u) return false;
@@ -632,7 +650,7 @@ inline bool n_889DA738(PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-inline bool n_881CB6F0(PPCContext& ctx, uint8_t* base) {
+inline bool n_881CC9C8(PPCContext& ctx, uint8_t* base) {
   const uint32_t obj_ea = ctx.r3.u32;
   const uint32_t pt_ea = ctx.r4.u32;
   if (obj_ea == 0u || pt_ea == 0u) return false;
@@ -671,16 +689,18 @@ inline bool n_881CB6F0(PPCContext& ctx, uint8_t* base) {
 #endif
 
   const float rad = float(ctx.f1.f64);
-  ctx.r3.u64 = frustum_detail::SphereInFrustum(obj + 144u, tx, ty, tz, rad);
+  ctx.r3.u64 = frustum_detail::InZoomBorder(obj + 144u, tx, ty, tz, rad)
+                   ? 0u
+                   : frustum_detail::SphereInFrustum(obj + 144u, tx, ty, tz, rad);
   return true;
 }
 
 // -----------------------------------------------------------------------------
-// 6. sub_889CD3F8 (7.255% - #3 HOTTEST FUNCTION IN TDU2!):
+// 6. sub_889E3BA0 (7.255% - #3 HOTTEST FUNCTION IN TDU2!):
 //    Eden edRender Command Buffer Dispatcher.
 //    Replaces 50,000+ indirect PPCFuncMappings lookups/frame with a direct ARM64 jump-table switch!
 // -----------------------------------------------------------------------------
-inline bool n_889CD3F8(PPCContext& ctx, uint8_t* base) {
+[[gnu::always_inline]] inline bool n_889E3BA0(PPCContext& ctx, uint8_t* base) {
   const uint32_t buf_ea = ctx.r3.u32;
   if (buf_ea == 0u || !detail::Straight(buf_ea, 16u)) return false;
 
@@ -689,8 +709,8 @@ inline bool n_889CD3F8(PPCContext& ctx, uint8_t* base) {
   const uint32_t end_ea = detail::Ld32(buf + 8u);
   if (end_ea == start_ea) return true;
 
-  // Timer start: vtable[3] on global timer object @ 0x890296A0
-  constexpr uint32_t kTimerObj = 0x890296A0u;
+  // Timer start: vtable[3] on global timer object @ 0x8906A180
+  constexpr uint32_t kTimerObj = 0x8906A180u;
   uint8_t* const timer_p = detail::Raw(base, kTimerObj);
   const uint32_t timer_vt = detail::Ld32(timer_p + 0u);
   const uint64_t timer_freq = detail::Ld64(timer_p + 16u);
@@ -706,26 +726,26 @@ inline bool n_889CD3F8(PPCContext& ctx, uint8_t* base) {
   // Record command buffer byte count & sentinel 32767
   const uint32_t end_now = detail::Ld32(buf + 8u);
   const uint32_t start_now = detail::Ld32(buf + 0u);
-  detail::St32(detail::Raw(base, 0x890731B4u), end_now - start_now);  // 0x89070000 + 12724
+  detail::St32(detail::Raw(base, 0x890C80B0u), end_now - start_now);  // 0x89070000 + 12724
   detail::St16(detail::Raw(base, end_now), 32767u);
-  detail::CardRange(base, 0x890731B4u, 4u);
+  detail::CardRange(base, 0x890C80B0u, 4u);
   detail::CardRange(base, end_now, 2u);
 
-  uint8_t* const cnt_p = detail::Raw(base, 0x890731BCu);  // +12732
+  uint8_t* const cnt_p = detail::Raw(base, 0x890C80B8u);  // +12732
   uint32_t cnt_v = detail::Ld32(cnt_p);
   if (cnt_v != 0u) {
     detail::St32(cnt_p, cnt_v - 1u);
-    detail::CardRange(base, 0x890731BCu, 4u);
+    detail::CardRange(base, 0x890C80B8u, 4u);
   }
-  detail::St32(detail::Raw(base, 0x890731B0u), 0u);  // +12720
-  detail::CardRange(base, 0x890731B0u, 4u);
+  detail::St32(detail::Raw(base, 0x890C80ACu), 0u);  // +12720
+  detail::CardRange(base, 0x890C80ACu, 4u);
 
-  ::__imp__sub_889BBFB0(ctx, base);
+  ::__imp__sub_889D0B18(ctx, base);
 
   uint32_t cur = detail::Ld32(buf + 0u);
   const uint32_t lim = detail::Ld32(buf + 8u);
-  const uint32_t d3d_dev = detail::Ld32(detail::Raw(base, 0x89363F20u + 60u));
-  uint8_t* const jump_override_p = detail::Raw(base, 0x8907336Cu);  // 0x89070000 + 13164
+  const uint32_t d3d_dev = detail::Ld32(detail::Raw(base, 0x893D69A0u + 60u));
+  uint8_t* const jump_override_p = detail::Raw(base, 0x890C8234u);  // 0x89070000 + 13164
 
   if (cur != lim && detail::Ld16(detail::Raw(base, cur)) != 32767u) {
     uint32_t jump_override = detail::Ld32(jump_override_p);
@@ -738,81 +758,81 @@ inline bool n_889CD3F8(PPCContext& ctx, uint8_t* base) {
       ctx.r4.u64 = d3d_dev;
       bool dispatched = true;
       switch (op) {
-        case 0:  ::__imp__sub_889BD330(ctx, base); break;
-        case 1:  ::__imp__sub_889BB628(ctx, base); break;
-        case 2:  ::__imp__sub_889BB5F0(ctx, base); break;
-        case 3:  ::__imp__sub_889BB5B8(ctx, base); break;
-        case 4:  ::__imp__sub_889BB598(ctx, base); break;
-        case 5:  ::__imp__sub_889BB560(ctx, base); break;
-        case 6:  ::__imp__sub_889BB528(ctx, base); break;
-        case 7:  ::__imp__sub_889BC838(ctx, base); break;
-        case 8:  ::__imp__sub_889BC7A0(ctx, base); break;
-        case 9:  ::__imp__sub_889BCB10(ctx, base); break;
-        case 10: ::__imp__sub_889BD1D0(ctx, base); break;
-        case 11: ::__imp__sub_889BCAF0(ctx, base); break;
-        case 12: ::__imp__sub_889BCAD0(ctx, base); break;
-        case 13: ::__imp__sub_889BD548(ctx, base); break;
-        case 14: ::__imp__sub_889BC040(ctx, base); break;
-        case 15: ::__imp__sub_889BB908(ctx, base); break;
-        case 16: ::__imp__sub_889BB8D8(ctx, base); break;
-        case 17: ::__imp__sub_889BC750(ctx, base); break;
-        case 18: ::__imp__sub_889BD378(ctx, base); break;
-        case 19: ::__imp__sub_889BC8D0(ctx, base); break;
-        case 20: ::__imp__sub_889BD360(ctx, base); break;
-        case 21: ::__imp__sub_889BD3D8(ctx, base); break;
-        case 22: ::__imp__sub_889BB738(ctx, base); break;
-        case 23: ::__imp__sub_889BB730(ctx, base); break;
-        case 24: ::__imp__sub_889BD5A0(ctx, base); break;
-        case 25: ::__imp__sub_889BD030(ctx, base); break;
-        case 26: ::__imp__sub_889BE0F8(ctx, base); break;
-        case 27: ::__imp__sub_889BD350(ctx, base); break;
-        case 28: ::__imp__sub_889BB878(ctx, base); break;
-        case 29: ::__imp__sub_889BC700(ctx, base); break;
-        case 30: ::__imp__sub_889BD348(ctx, base); break;
-        case 31: ::__imp__sub_889BD558(ctx, base); break;
-        case 32: ::__imp__sub_889BB840(ctx, base); break;
-        case 33: ::__imp__sub_889BD490(ctx, base); break;
-        case 34: ::__imp__sub_889BBDC8(ctx, base); break;
-        case 35: ::__imp__sub_889BCF08(ctx, base); break;
-        case 36: ::__imp__sub_889BC520(ctx, base); break;
-        case 37: ::__imp__sub_889BB758(ctx, base); break;
-        case 38: ::__imp__sub_889BB880(ctx, base); break;
-        case 39: ::__imp__sub_889BBD70(ctx, base); break;
-        case 40: ::__imp__sub_889BC4D8(ctx, base); break;
-        case 41: ::__imp__sub_889BC058(ctx, base); break;
-        case 42: ::__imp__sub_889BD270(ctx, base); break;
-        case 43: ::__imp__sub_889BDCF8(ctx, base); break;
-        case 44: ::__imp__sub_889BD1E8(ctx, base); break;
-        case 45: ::__imp__sub_889BCB68(ctx, base); break;
-        case 46: ::__imp__sub_889BB950(ctx, base); break;
-        case 47: ::__imp__sub_889BB460(ctx, base); break;
-        case 48: ::__imp__sub_889BB4C8(ctx, base); break;
-        case 49: ::__imp__sub_889BB1B0(ctx, base); break;
-        case 50: ::__imp__sub_889BC618(ctx, base); break;
-        case 51: ::__imp__sub_889BD468(ctx, base); break;
-        case 52: ::__imp__sub_889BB698(ctx, base); break;
-        case 53: ::__imp__sub_889BDC20(ctx, base); break;
-        case 54: ::__imp__sub_889BDC08(ctx, base); break;
-        case 55: ::__imp__sub_889BDD80(ctx, base); break;
-        case 56: ::__imp__sub_889BE018(ctx, base); break;
-        case 57: ::__imp__sub_889BE270(ctx, base); break;
-        case 58: ::__imp__sub_889BDD60(ctx, base); break;
-        case 60: ::__imp__sub_889BDFF8(ctx, base); break;
-        case 61: ::__imp__sub_889BDED0(ctx, base); break;
-        case 62: ::__imp__sub_889BE110(ctx, base); break;
-        case 63: ::__imp__sub_889BDAC8(ctx, base); break;
-        case 66: ::__imp__sub_889BE7B0(ctx, base); break;
-        case 67: ::__imp__sub_889BD610(ctx, base); break;
-        case 68: ::__imp__sub_889BD600(ctx, base); break;
-        case 69: ::__imp__sub_889BDAF8(ctx, base); break;
-        case 70: ::__imp__sub_889BDC80(ctx, base); break;
-        case 71: ::__imp__sub_889BDC38(ctx, base); break;
-        case 72: ::__imp__sub_889BDE58(ctx, base); break;
-        case 73: ::__imp__sub_889BD8D8(ctx, base); break;
-        case 74: ::__imp__sub_889BD958(ctx, base); break;
-        case 75: ::__imp__sub_889BDDD8(ctx, base); break;
+        case 0: ::__imp__sub_889D1E98(ctx, base); break;
+        case 1: ::__imp__sub_889D0190(ctx, base); break;
+        case 2: ::__imp__sub_889D0158(ctx, base); break;
+        case 3: ::__imp__sub_889D0120(ctx, base); break;
+        case 4: ::__imp__sub_889D0100(ctx, base); break;
+        case 5: ::__imp__sub_889D00C8(ctx, base); break;
+        case 6: ::__imp__sub_889D0090(ctx, base); break;
+        case 7: ::__imp__sub_889D13A0(ctx, base); break;
+        case 8: ::__imp__sub_889D1308(ctx, base); break;
+        case 9: ::__imp__sub_889D1678(ctx, base); break;
+        case 10: ::__imp__sub_889D1D38(ctx, base); break;
+        case 11: ::__imp__sub_889D1658(ctx, base); break;
+        case 12: ::__imp__sub_889D1638(ctx, base); break;
+        case 13: ::__imp__sub_889D20B0(ctx, base); break;
+        case 14: ::__imp__sub_889D0BA8(ctx, base); break;
+        case 15: ::__imp__sub_889D0470(ctx, base); break;
+        case 16: ::__imp__sub_889D0440(ctx, base); break;
+        case 17: ::__imp__sub_889D12B8(ctx, base); break;
+        case 18: ::__imp__sub_889D1EE0(ctx, base); break;
+        case 19: ::__imp__sub_889D1438(ctx, base); break;
+        case 20: ::__imp__sub_889D1EC8(ctx, base); break;
+        case 21: ::__imp__sub_889D1F40(ctx, base); break;
+        case 22: ::__imp__sub_889D02A0(ctx, base); break;
+        case 23: ::__imp__sub_889D0298(ctx, base); break;
+        case 24: ::__imp__sub_889D2108(ctx, base); break;
+        case 25: ::__imp__sub_889D1B98(ctx, base); break;
+        case 26: ::__imp__sub_889D2C60(ctx, base); break;
+        case 27: ::__imp__sub_889D1EB8(ctx, base); break;
+        case 28: ::__imp__sub_889D03E0(ctx, base); break;
+        case 29: ::__imp__sub_889D1268(ctx, base); break;
+        case 30: ::__imp__sub_889D1EB0(ctx, base); break;
+        case 31: ::__imp__sub_889D20C0(ctx, base); break;
+        case 32: ::__imp__sub_889D03A8(ctx, base); break;
+        case 33: ::__imp__sub_889D1FF8(ctx, base); break;
+        case 34: ::__imp__sub_889D0930(ctx, base); break;
+        case 35: ::__imp__sub_889D1A70(ctx, base); break;
+        case 36: ::__imp__sub_889D1088(ctx, base); break;
+        case 37: ::__imp__sub_889D02C0(ctx, base); break;
+        case 38: ::__imp__sub_889D03E8(ctx, base); break;
+        case 39: ::__imp__sub_889D08D8(ctx, base); break;
+        case 40: ::__imp__sub_889D1040(ctx, base); break;
+        case 41: ::__imp__sub_889D0BC0(ctx, base); break;
+        case 42: ::__imp__sub_889D1DD8(ctx, base); break;
+        case 43: ::__imp__sub_889D2860(ctx, base); break;
+        case 44: ::__imp__sub_889D1D50(ctx, base); break;
+        case 45: ::__imp__sub_889D16D0(ctx, base); break;
+        case 46: ::__imp__sub_889D04B8(ctx, base); break;
+        case 47: ::__imp__sub_889CFFC8(ctx, base); break;
+        case 48: ::__imp__sub_889D0030(ctx, base); break;
+        case 49: ::__imp__sub_889CFD18(ctx, base); break;
+        case 50: ::__imp__sub_889D1180(ctx, base); break;
+        case 51: ::__imp__sub_889D1FD0(ctx, base); break;
+        case 52: ::__imp__sub_889D0200(ctx, base); break;
+        case 53: ::__imp__sub_889D2788(ctx, base); break;
+        case 54: ::__imp__sub_889D2770(ctx, base); break;
+        case 55: ::__imp__sub_889D28E8(ctx, base); break;
+        case 56: ::__imp__sub_889D2B80(ctx, base); break;
+        case 57: ::__imp__sub_889D2DD8(ctx, base); break;
+        case 58: ::__imp__sub_889D28C8(ctx, base); break;
+        case 60: ::__imp__sub_889D2B60(ctx, base); break;
+        case 61: ::__imp__sub_889D2A38(ctx, base); break;
+        case 62: ::__imp__sub_889D2C78(ctx, base); break;
+        case 63: ::__imp__sub_889D2630(ctx, base); break;
+        case 66: ::__imp__sub_889D3318(ctx, base); break;
+        case 67: ::__imp__sub_889D2178(ctx, base); break;
+        case 68: ::__imp__sub_889D2168(ctx, base); break;
+        case 69: ::__imp__sub_889D2660(ctx, base); break;
+        case 70: ::__imp__sub_889D27E8(ctx, base); break;
+        case 71: ::__imp__sub_889D27A0(ctx, base); break;
+        case 72: ::__imp__sub_889D29C0(ctx, base); break;
+        case 73: ::__imp__sub_889D2440(ctx, base); break;
+        case 74: ::__imp__sub_889D24C0(ctx, base); break;
+        case 75: ::__imp__sub_889D2940(ctx, base); break;
         default: {
-          const uint32_t fn_ea = detail::Ld32(detail::Raw(base, 0x880B6A00u + uint32_t(op) * 4u));
+          const uint32_t fn_ea = detail::Ld32(detail::Raw(base, 0x880B7758u + uint32_t(op) * 4u));
           if (fn_ea != 0u) {
             REX_CALL_INDIRECT_FUNC(fn_ea);
           } else {
@@ -837,15 +857,15 @@ inline bool n_889CD3F8(PPCContext& ctx, uint8_t* base) {
   detail::CardRange(base, end_fin, 2u);
   detail::CardRange(base, buf_ea + 8u, 4u);
 
-  ::__imp__sub_889CD350(ctx, base);
+  ::__imp__sub_889E3AF8(ctx, base);
 
-  const uint32_t dev_wrap = detail::Ld32(detail::Raw(base, 0x89363F20u + 60u));
+  const uint32_t dev_wrap = detail::Ld32(detail::Raw(base, 0x893D69A0u + 60u));
   const uint32_t d3d_inner = detail::Ld32(detail::Raw(base, dev_wrap + 16u));
   std::atomic_thread_fence(std::memory_order_seq_cst);
   detail::St32(detail::Raw(base, d3d_inner + 10888u), 0u);
   detail::CardRange(base, d3d_inner + 10888u, 4u);
 
-  ctx.r3.u64 = 0x89364C58u;  // 0x89360000 + 19432 + 112
+  ctx.r3.u64 = 0x893D76D8u;  // 0x89360000 + 19432 + 112
   ::__imp__RtlLeaveCriticalSection(ctx, base);
 
   const uint32_t timer_vt2 = detail::Ld32(timer_p + 0u);
@@ -857,10 +877,60 @@ inline bool n_889CD3F8(PPCContext& ctx, uint8_t* base) {
   const float elapsed_ms = (float(double(t_end - t_start)) / float(double(timer_freq))) * 1000.0f;
   uint32_t ms_bits;
   std::memcpy(&ms_bits, &elapsed_ms, 4);
-  detail::St32(detail::Raw(base, 0x890731B8u), ms_bits);  // +12728
-  detail::CardRange(base, 0x890731B8u, 4u);
+  detail::St32(detail::Raw(base, 0x890C80B4u), ms_bits);  // +12728
+  detail::CardRange(base, 0x890C80B4u, 4u);
 
   ctx.r1.u32 = saved_r1;
+  return true;
+}
+
+// 7. sub_882ED340 (2.82% of RenderThread!) - Eden RenderStateCache::SetRenderState(this, state_id, value):
+//    Zero-stack-frame cache-hit fast path (~90% of calls); misses fall back to __imp__sub_882ED340 cleanly.
+[[gnu::always_inline]] inline bool n_882ED340(PPCContext& ctx, uint8_t* base) {
+  const uint32_t self = ctx.r3.u32;
+  const uint32_t state_id = ctx.r4.u32;
+  const uint32_t val = ctx.r5.u32;
+  if (!detail::Straight(self + 9968u, 4u)) [[unlikely]] return false;
+  const uint32_t table = detail::Ld32(detail::Raw(base, self + 9968u));
+  const uint32_t slot = table + (state_id << 2);
+  if (!detail::Straight(slot, 4u)) [[unlikely]] return false;
+  if (detail::Ld32(detail::Raw(base, slot)) == val) [[likely]] {
+    ctx.r3.u64 = 0;
+    return true;
+  }
+  return false;
+}
+
+// 8. sub_8860EA58 - XDK CRT atan2(y=f1, x=f2): native ARM64 std::atan2.
+[[gnu::always_inline]] inline bool n_8860EA58(PPCContext& ctx, uint8_t* /*base*/) {
+  ctx.fpscr.disableFlushMode();
+  ctx.f1.f64 = std::atan2(ctx.f1.f64, ctx.f2.f64);
+  return true;
+}
+
+// 9. sub_8829DB70 (1.55% of Main XThread!) - Direction polar angle + squared lengths:
+//    dst[+192] = float(atan2(v.z, v.x)); dst[+196] = fmaf(v.x, v.x, v.z*v.z); dst[+200] = v.y*v.y;
+[[gnu::always_inline]] inline bool n_8829DB70(PPCContext& ctx, uint8_t* base) {
+  const uint32_t dst = ctx.r3.u32;
+  const uint32_t src = ctx.r4.u32;
+  if (!detail::Straight(src, 12u) || !detail::Straight(dst + 192u, 12u)) [[unlikely]] return false;
+  const uint8_t* sp = detail::Raw(base, src);
+  uint8_t* dp = detail::Raw(base, dst + 192u);
+  const float vx = detail::F32(detail::Ld32(sp + 0u));
+  const float vy = detail::F32(detail::Ld32(sp + 4u));
+  const float vz = detail::F32(detail::Ld32(sp + 8u));
+  ctx.fpscr.disableFlushMode();
+  const float ang = float(std::atan2(double(vz), double(vx)));
+  const float xz2 = std::fmaf(vx, vx, vz * vz);
+  const float y2 = vy * vy;
+  uint32_t b0, b1, b2;
+  std::memcpy(&b0, &ang, 4);
+  std::memcpy(&b1, &xz2, 4);
+  std::memcpy(&b2, &y2, 4);
+  detail::St32(dp + 0u, b0);
+  detail::St32(dp + 4u, b1);
+  detail::St32(dp + 8u, b2);
+  detail::CardRange(base, dst + 192u, 12u);
   return true;
 }
 

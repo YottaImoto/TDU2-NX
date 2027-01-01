@@ -28,6 +28,9 @@
 #include <cstring>
 #include <new>
 
+#include <rex/switch_forwarder_rule.h>  // port 2075
+#include <rex/switch_program_pack.h>  // port 2257
+
 #include <switch.h>
 
 extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump* ctx, u64 stack,
@@ -162,14 +165,24 @@ void __libnx_initheap(void) {
     u64 available = 0, used = 0;
     svcGetInfo(&available, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
     svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-    if (available > used + 0x200000) size = (available - used - 0x200000) & ~size_t(0x1FFFFF);
-    if (size < __nx_heap_size) size = __nx_heap_size;
+    u64 program = 0;
+    svcGetInfo(&program, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0);
+    // Port 2257: a packed program's loader took the heap's first bytes for the program itself: they are not the heap's, and not used twice.
+    const u64 taken = RexProgramPackInfo().heap_taken;
+    if (used > taken) used -= taken;
+    // Port 2075: an installed title leaves room for the recording and the kernel.
+    size = rex::switchrt::HeapWithoutLoader(available, used, __nx_heap_size,
+                                            rex::switchrt::IsInstalledTitle(envIsNso(), program));
     Result rc = svcSetHeapSize(&addr, size);
     if (R_FAILED(rc) && size != __nx_heap_size) {
       size = __nx_heap_size;
       rc = svcSetHeapSize(&addr, size);
     }
     if (R_FAILED(rc)) diagAbortWithResult(MAKERESULT(Module_Libnx, LibnxError_HeapAllocFailed));
+    if (taken && taken < size) {
+      addr = static_cast<char*>(addr) + taken;
+      size -= taken;
+    }
   }
   fake_heap_start = static_cast<char*>(addr);
   fake_heap_end = static_cast<char*>(addr) + size;

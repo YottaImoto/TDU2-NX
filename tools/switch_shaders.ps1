@@ -14,11 +14,16 @@
 # /switch/katamari_nx/deko3d_glsl.bin), step 3 left out (the NRO's own shader cache stays the default set's).
 # pgr3-nx (2026-12-01): -Original writes the shaders as translated without tools/pgr3_no_fallthrough.py into
 # out/deko3d_shaders_original and packages nothing (the blown-up GLSL, for testing uam on it: docs/pgr3-notes.md).
-param([switch]$NoCentroid, [switch]$Original)
+# Port 918 (evil_within-nx dbd9f88a): -PcBuild <folder> = the PC build folder whose translator and shader cache tool are used (default
+# app\out\pc, as before); a build made elsewhere (another drive, a build server's copy) is given here. $py: $env:PY, else
+# C:\Python314 when it is there, else python from the path.
+param([switch]$NoCentroid, [switch]$Original, [string]$PcBuild = "")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$py = "C:\Python314\python.exe"
-$exe = Join-Path $root "app\out\pc\xenos_recomp\build\XenosRecomp\XenosRecomp.exe"
+# mua-nx (2026-12-04): PY in the environment picks the Python (this PC has no 3.14; 3.11 has xxhash and zstandard).
+$py = if ($env:PY) { $env:PY } elseif (Test-Path "C:\Python314\python.exe") { "C:\Python314\python.exe" } else { "python" }
+$pcDir = if ($PcBuild) { $PcBuild } else { Join-Path $root "app\out\pc" }  # port 918
+$exe = Join-Path $pcDir "xenos_recomp\build\XenosRecomp\XenosRecomp.exe"
 $common = Join-Path $root "app\thirdparty\reblue-XenosRecomp\XenosRecomp\shader_common.h"
 $dump = Join-Path $root "out\renut_shader_dump"
 $work = Join-Path $root $(if ($Original) { "out\deko3d_shaders_original" } elseif ($NoCentroid) { "out\deko3d_shaders_nocentroid" } else { "out\deko3d_shaders" })
@@ -50,7 +55,20 @@ if (-not $Original) {
 }
 $env:BANJO_HLSL_OVERRIDE = $early
 $env:BANJO_DEKO3D_SPIRV_DIR = $spirv
-& $exe $dump (Join-Path $work "shader_cache_deko3d.cpp") $common
+# Port 2476 (remember-me-nx, mcmxi, 2026-12-15): the DirectX shader compiler crashes now and then on a long run
+# (0xC0000005: a negative exit code here). The next try goes on with the shaders that are not finished ($spirv is new for
+# each run of this script, so what is in it is of these inputs). RENUT_SHADER_TRIES=1: one try, as before.
+$env:BANJO_SPIRV_RESUME = "1"
+$tries = 32
+if ($env:RENUT_SHADER_TRIES -match '^[1-9][0-9]?$') { $tries = [int]$env:RENUT_SHADER_TRIES }
+for ($try = 1; $try -le $tries; $try++) {
+    & $exe $dump (Join-Path $work "shader_cache_deko3d.cpp") $common
+    if ($LASTEXITCODE -ge 0 -or $LASTEXITCODE -eq -1073741510) { break }  # (0xC000013A: Ctrl+C)
+    # A translator built with DXIL keeps nothing to go on from.
+    if (-not (Get-ChildItem $spirv -Filter "*.try" | Select-Object -First 1)) { break }
+    Write-Host ("The shader compiler crashed (0x{0:X8}), try {1} of {2}: going on." -f $LASTEXITCODE, $try, $tries)
+}
+Remove-Item Env:\BANJO_SPIRV_RESUME
 if ($LASTEXITCODE -ne 0) { throw "XenosRecomp (deko3d SPIR-V) failed" }
 Remove-Item Env:\BANJO_HLSL_OVERRIDE; Remove-Item Env:\BANJO_DEKO3D_SPIRV_DIR
 Push-Location $root
@@ -67,7 +85,7 @@ try {
     & $py tools\deko3d_shader_package.py --glsl (Join-Path $work "glsl_opt") --out $pkg
     if ($LASTEXITCODE -ne 0) { throw "deko3d_shader_package.py failed" }
     if (-not $NoCentroid) {
-        & $py tools\renut_switch_shader_cache.py --pc app\out\pc
+        & $py tools\renut_switch_shader_cache.py --pc $pcDir
         if ($LASTEXITCODE -ne 0) { throw "renut_switch_shader_cache.py failed" }
     }
 } finally { Pop-Location; Remove-Item Env:\BANJO_CENTROID -ErrorAction SilentlyContinue }

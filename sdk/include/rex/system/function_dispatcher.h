@@ -26,10 +26,15 @@
 #include <rex/memory/mapped_memory.h>
 #include <rex/ppc/func.h>
 #include <rex/system/export_resolver.h>
+#include <rex/system/function_cells.h>
 #include <rex/system/thread_state.h>
 #include <rex/thread/mutex.h>
 
 namespace rex::runtime {
+
+// Port 2395: before a stop the game itself asked for (KeBugCheckEx, an exception nobody catches): `what`, and of the guest thread
+// that runs this its registers, its callers and the words its registers point at. Log only.
+void LogGuestStop(const char* what);
 
 // Forward declarations
 class ExportResolver;
@@ -113,6 +118,11 @@ class FunctionDispatcher : public IModuleRegistrar {
   uint32_t FindCallerModuleBase(uint32_t guest_address);
 
   /**
+   * Port 1005: the code range [begin, end) of the module whose code (not its thunk reserve) holds guest_address.
+   */
+  bool CodeRangeOf(uint32_t guest_address, uint32_t* begin, uint32_t* end);
+
+  /**
    * Register a module while recording guest addresses written via SetFunction.
    * `code_base` must equal the value previously passed to InitializeFunctionTable
    * for the same module.
@@ -138,9 +148,11 @@ class FunctionDispatcher : public IModuleRegistrar {
     uint32_t table_base;  // street12-nx: where its dispatch table is (the image end unless moved)
     uint32_t next_thunk_address;
     uint32_t thunk_limit;
+    std::unordered_map<::PPCFunc*, uint32_t> thunks;  // port 2231: the thunk each function has here already
   };
 
   ModuleTableInfo* FindModuleByAddress(uint32_t guest_address);
+  ::PPCFunc* FindFunction(uint32_t guest_address);  // port 1484: in the map, under the mutex
 
   memory::Memory* memory_ = nullptr;
   ExportResolver* export_resolver_ = nullptr;
@@ -149,6 +161,7 @@ class FunctionDispatcher : public IModuleRegistrar {
 
   // Host-side function lookup.
   std::unordered_map<uint32_t, ::PPCFunc*> function_table_;
+  FunctionCells near_;  // port 1484: in front of it; whatever changes function_table_ drops the address here
 
   // Per-module function table metadata.
   std::vector<ModuleTableInfo> module_tables_;

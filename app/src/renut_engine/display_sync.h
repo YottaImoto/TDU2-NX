@@ -39,11 +39,18 @@ void NoteRelease(uint64_t at, bool anchored);
 // before the frame's last refresh (its release plus the cap less half a refresh), so each image is shown at the
 // same refresh after its frame began (two at 30 fps), never one sooner. No-op otherwise.
 void HoldPresentForCadence(uint64_t swap);
+// Port 1696 (host code round, 2026-12-27): whether it ever holds one (street12_present_two_refreshes, off in the base): asked before the call.
+bool HoldsPresents();
+// Port 957 (street12_present_after_submit with street12_present_two_refreshes): the hold is made where the image is queued (the
+// presenting thread, after the submit; Video::Present gets the swap) and not by the caller before Video::Present.
+bool HoldPresentAtQueue();
 // The holds so far, their time and the images already late at the present (for the report).
 std::string CadenceReport();
 
-// The renderer presented the image of the guest's 'swap'-th Swap (after Video::Present).
+// The renderer presented the image of the guest's 'swap'-th Swap: called after its fence is counted (Video::PresentCount), by the thread
+// that made the present. Port 2366: that is the command stage's thread for a present in its stream (NotesAtTheQueue).
 void NotePresented(uint64_t swap);
+bool NotesAtTheQueue();
 
 // sa2-nx (2026-10-28, sa2_renut_queue_drain; ketsui-nx's ketsui_renut_queue_drain, passed on by futari-nx): with two
 // swapchain images (pacman_renut_double_buffer) a frame's present waits for the image the display still shows, which it

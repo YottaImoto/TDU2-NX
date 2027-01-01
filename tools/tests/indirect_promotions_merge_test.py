@@ -5,6 +5,7 @@ Katamari's census and profile lists.
     python tools/tests/indirect_promotions_merge_test.py
 """
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -46,7 +47,7 @@ def main():
                 bad.append('merged rows: %s, want %s' % (rows, want))
             if '# the old list' not in open(out).read():
                 bad.append('the old list\'s header is lost')
-    sync = open(os.path.join(ROOT, 'tools', 'ult_port_sync.py'), encoding='utf-8').read()
+    sync = re.sub(r'#[^\n]*', '', open(os.path.join(ROOT, 'tools', 'ult_port_sync.py'), encoding='utf-8').read())  # (a comment in the list may hold a bracket)
     for p in ('app/indirect_promotions', 'app/indirect_no_cache', 'app/config/hot_edges.txt',
               'app/config/hot_functions.txt', 'app/src/cpu/hot/localized', "'pgo-inplace/'"):
         if p not in sync.split('SKIP_PREFIX = (', 1)[1].split(')', 1)[0]:

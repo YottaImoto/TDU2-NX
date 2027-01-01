@@ -101,11 +101,28 @@ struct HostVertexStream {
 struct HostVertexLayout {
   // banjo-nx (2026-10-28, ARM audit): first (it followed the 512 bytes of streams; read at every whole-buffer draw).
   u32 used_mask = 0;  // banjo-nx (2026-10-20, from sa2-nx): bit s = streams[s].used (BindStreams walks it)
+  // Port 899 (ncaa14-nx, ncaa14_deko3d_zero_stream_slot, 2026-12-09): the input slot of the missing-input stream for this
+  // layout: kZeroStreamSlot, or on deko3d (vertex buffers 0-15 only) the highest stream the layout leaves free. The
+  // draws bind the zero stream there, the pipeline names it for the elements that read it (ZeroSlotOf).
+  u32 zero_slot = kZeroStreamSlot;
+  // Port 2352: what the converted copies of its streams are kept by (ConvertedCopyHash, below), beside what every draw from them reads.
+  uint64_t copy_hash = 0;
+  // Port 2447 (render/read_streams.h): the streams a shader reads nothing of, taken out of used_mask and of their 'used'; and the layout
+  // with them, of which the pipeline is made (null: this is the whole one).
+  u32 left_out = 0;
+  const HostVertexLayout *whole = nullptr;
+  const HostVertexLayout &Whole() const { return whole ? *whole : *this; }
   HostVertexStream streams[kMaxVertexStreams];
   std::vector<plume::RenderInputElement> input_elements;  // semantic names are static strings
 };
 
 HostVertexLayout BuildHostVertexLayout(const GuestVertexElement *elements, u32 count);
+
+// Port 2352 (re_tasm-nx, daitama; its stream_hash): a number for the layout 'layout_hash' identifies (VertexDeclarationRecord) and for
+// how its vertices are made from the game's: where each element lies there and how its words are read. layout_hash says neither: two
+// declarations that read a buffer at different places into the same host elements (a mesh with two sets of texture coordinates, one of
+// them drawn at a time) had one converted copy between them, and the second drew with the first one's.
+uint64_t ConvertedCopyHash(const HostVertexLayout &layout, uint64_t layout_hash);
 
 // D3DDECLTYPE bits for a vertex fetch of 'format' (GPUVERTEXFORMAT) reading its
 // components in order (the shader applies its own swizzle), or kDeclTypeUnused
@@ -115,12 +132,15 @@ u32 FetchDeclType(u32 format, bool is_signed, bool is_integer);
 // Converts 'vertex_count' vertices of one stream from guest bytes (big-endian,
 // guest stride) into the host layout. 'endian' is the Xenos swap mode from the
 // stream's vertex fetch constant (usually 2 = 8in32).
-void ConvertVertices(const HostVertexStream &stream, const u8 *guest, u32 guest_stride,
-                     u32 vertex_count, u32 endian, u8 *host);
-// banjo-nx (2026-10-23, batch 6): the same from the stream's elements and host stride (a queued fill keeps them in an
+// banjo-nx (2026-10-23, batch 6): from the stream's elements and host stride (a queued fill keeps them in an
 // arena instead of a copy of the stream's vector, a heap allocation per fill).
 void ConvertVertices(const HostVertexElement *elements, u32 element_count, u32 host_stride, const u8 *guest,
                      u32 guest_stride, u32 vertex_count, u32 endian, u8 *host);
+inline void ConvertVertices(const HostVertexStream &stream, const u8 *guest, u32 guest_stride,  // (port 1429: in line)
+                            u32 vertex_count, u32 endian, u8 *host) {
+  ConvertVertices(stream.elements.data(), u32(stream.elements.size()), stream.host_stride, guest, guest_stride,
+                  vertex_count, endian, host);
+}
 
 const char *UsageSemantic(u8 usage);
 bool VertexInputLocation(u8 usage, u8 usage_index, u32 &location);  // deadpool-nx

@@ -1,6 +1,6 @@
 // tdu2-nx: Internal TDU2 graphics/LOD/shadow/cubemap/grass hooks.
-// Intercepts TDU2's native INI command setters, GraphicsSettings::Apply (sub_88C37640),
-// and RenderPipeline init (sub_88F14460) to log original Xbox 360 values and apply
+// Intercepts TDU2's native INI command setters, GraphicsSettings::Apply (sub_88C575A8),
+// and RenderPipeline init (sub_88F484C0) to log original Xbox 360 values and apply
 // user-configurable scaling from tdu2.toml.
 // All hooks run ONLY at boot / settings apply (zero per-frame overhead, zero PGO impact).
 // Every hook mutates arguments/globals in-place and returns false so the original
@@ -53,10 +53,11 @@ struct Tdu2GfxTweaks {
   int32_t zprepass_enabled;
   bool pass_log;
   float min_screen_size;
+  float zoom_reach_x, zoom_reach_y;  // the part of the frame the screen zoom shows; 1 = all of it
 };
 
-DECLARE_REX_FUNC(sub_889D8B48);
-DECLARE_REX_FUNC(sub_889D8C08);
+DECLARE_REX_FUNC(sub_889EE430);
+DECLARE_REX_FUNC(sub_889EE4F0);
 
 #if !defined(_WIN32)
 extern "C" const Tdu2GfxTweaks* Tdu2_GetGfxTweaks();
@@ -193,7 +194,7 @@ inline void CopyGuestCStr(uint8_t* base, uint32_t ea, char* out, size_t cap) {
 }
 
 // Bitmask tracking which settings were already intercepted by INI setters so
-// GraphicsSettings::Apply (sub_88C37640) and RenderPipeline init (sub_88F14460)
+// GraphicsSettings::Apply (sub_88C575A8) and RenderPipeline init (sub_88F484C0)
 // never double-scale a setting that an INI command already scaled.
 enum SeenBit : uint32_t {
   kLodFactor     = 1u << 0,
@@ -219,8 +220,8 @@ inline std::atomic<bool> g_pipe_done{false};
 
 }  // namespace gfx
 
-// 1. SET_GLOBAL_LOD_FACTOR (sub_88F09770): float at r4+232 -> 0x89025F00 & g_Gfx+596
-inline bool n_88F09770(PPCContext& ctx, uint8_t* base) {
+// 1. SET_GLOBAL_LOD_FACTOR (sub_88F3DE40): float at r4+232 -> 0x89065A5C & g_Gfx+596
+inline bool n_88F3DE40(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   uint32_t ea = ctx.r4.u32 + 232u;
@@ -236,8 +237,8 @@ inline bool n_88F09770(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 2. MAP_LOD_SELECTION_SCALE (sub_88F07C38): float at r4+232 -> 0x89022190 & g_Gfx+604
-inline bool n_88F07C38(PPCContext& ctx, uint8_t* base) {
+// 2. MAP_LOD_SELECTION_SCALE (sub_88F3C3E8): float at r4+232 -> 0x89062248 & g_Gfx+604
+inline bool n_88F3C3E8(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   uint32_t ea = ctx.r4.u32 + 232u;
@@ -253,8 +254,8 @@ inline bool n_88F07C38(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 3. MAP_LOD_ALWAYS_VISIBLE_RADIUS (sub_88F07C18): float at r4+232 -> 0x89022194 & g_Gfx+608
-inline bool n_88F07C18(PPCContext& ctx, uint8_t* base) {
+// 3. MAP_LOD_ALWAYS_VISIBLE_RADIUS (sub_88F3C3C8): float at r4+232 -> 0x8906224C & g_Gfx+608
+inline bool n_88F3C3C8(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   uint32_t ea = ctx.r4.u32 + 232u;
@@ -270,8 +271,8 @@ inline bool n_88F07C18(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 4. MASSINSTANCE_VIS_MAX (sub_88F03A80): u32 at r4+228 -> 0x8902298C & g_Gfx+586
-inline bool n_88F03A80(PPCContext& ctx, uint8_t* base) {
+// 4. MASSINSTANCE_VIS_MAX (sub_88F38C10): u32 at r4+228 -> 0x89062A64 & g_Gfx+586
+inline bool n_88F38C10(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   uint32_t ea = ctx.r4.u32 + 228u;
@@ -287,8 +288,8 @@ inline bool n_88F03A80(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 5. MASSINSTANCE_VIS_MAX_CUBEMAP (sub_88F07960): u32 max at r4+228, float min_size at r4+312
-inline bool n_88F07960(PPCContext& ctx, uint8_t* base) {
+// 5. MASSINSTANCE_VIS_MAX_CUBEMAP (sub_88F3C110): u32 max at r4+228, float min_size at r4+312
+inline bool n_88F3C110(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   uint32_t ea_max = ctx.r4.u32 + 228u;
@@ -309,8 +310,8 @@ inline bool n_88F07960(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 6. MAX_GRASS_BILLBOARD_PER_EDGE (sub_88F04570): u32 at r4+228 -> 0x8902268C & g_Gfx+756
-inline bool n_88F04570(PPCContext& ctx, uint8_t* base) {
+// 6. MAX_GRASS_BILLBOARD_PER_EDGE (sub_88F394E0): u32 at r4+228 -> 0x89062744 & g_Gfx+756
+inline bool n_88F394E0(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   uint32_t ea = ctx.r4.u32 + 228u;
@@ -326,8 +327,8 @@ inline bool n_88F04570(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 7-9. NBELTULTRANEAR (sub_88F08448), NBELTNEAR (sub_88F08408), NBELTFAR (sub_88F083C8)
-inline bool n_88F08448(PPCContext& ctx, uint8_t* base) {
+// 7-9. NBELTULTRANEAR (sub_88F3C9A0), NBELTNEAR (sub_88F3C960), NBELTFAR (sub_88F3C920)
+inline bool n_88F3C9A0(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   uint32_t ea = ctx.r4.u32 + 228u;
@@ -343,7 +344,7 @@ inline bool n_88F08448(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-inline bool n_88F08408(PPCContext& ctx, uint8_t* base) {
+inline bool n_88F3C960(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   uint32_t ea = ctx.r4.u32 + 228u;
@@ -359,7 +360,7 @@ inline bool n_88F08408(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-inline bool n_88F083C8(PPCContext& ctx, uint8_t* base) {
+inline bool n_88F3C920(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   uint32_t ea = ctx.r4.u32 + 228u;
@@ -375,8 +376,8 @@ inline bool n_88F083C8(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 10. GRASSENABLED (sub_88F08128): u32 at r4+228
-inline bool n_88F08128(PPCContext& ctx, uint8_t* base) {
+// 10. GRASSENABLED (sub_88F3C680): u32 at r4+228
+inline bool n_88F3C680(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   uint32_t ea = ctx.r4.u32 + 228u;
@@ -391,8 +392,8 @@ inline bool n_88F08128(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 11. SETENVMAPRESOLUTIONS (sub_88F05A18): u32 player at r4+228, u32 opp at r4+308
-inline bool n_88F05A18(PPCContext& ctx, uint8_t* base) {
+// 11. SETENVMAPRESOLUTIONS (sub_88F3A720): u32 player at r4+228, u32 opp at r4+308
+inline bool n_88F3A720(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   uint32_t ea_p = ctx.r4.u32 + 228u;
@@ -413,8 +414,8 @@ inline bool n_88F05A18(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 12. SET_SHADOWS_RESOLUTION (sub_88F03AB8): 4x u32 at r4+148, 228, 308, 388
-inline bool n_88F03AB8(PPCContext& ctx, uint8_t* base) {
+// 12. SET_SHADOWS_RESOLUTION (sub_88F38C48): 4x u32 at r4+148, 228, 308, 388
+inline bool n_88F38C48(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   const uint32_t offs[4] = {148u, 228u, 308u, 388u};
@@ -434,8 +435,8 @@ inline bool n_88F03AB8(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 13. SET_SHADOW_CONFIG_MAX_CAST_DIST (sub_88F09C50): name at r4+80, float dist at r4+232
-inline bool n_88F09C50(PPCContext& ctx, uint8_t* base) {
+// 13. SET_SHADOW_CONFIG_MAX_CAST_DIST (sub_88F3E2E8): name at r4+80, float dist at r4+232
+inline bool n_88F3E2E8(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   uint32_t ea = ctx.r4.u32 + 232u;
@@ -452,9 +453,9 @@ inline bool n_88F09C50(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 14. SET_SHADOW_CONFIG_SLICES (sub_88F09C88): name at r4+80, (near, far, lambda) at r4+232, 312, 392.
+// 14. SET_SHADOW_CONFIG_SLICES (sub_88F3E320): name at r4+80, (near, far, lambda) at r4+232, 312, 392.
 // Only scale s[1] (far slice distance, e.g. 96m); keep s[0] (near clip) and s[2] (cascade split lambda [0..1]) intact!
-inline bool n_88F09C88(PPCContext& ctx, uint8_t* base) {
+inline bool n_88F3E320(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   const uint32_t offs[3] = {232u, 312u, 392u};
@@ -479,8 +480,8 @@ inline bool n_88F09C88(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 15. CAR_LOD_SCALE (sub_88F03A60): float at r4+232 -> 0x89024E2C & g_Gfx+704
-inline bool n_88F03A60(PPCContext& ctx, uint8_t* base) {
+// 15. CAR_LOD_SCALE (sub_88F38BF0): float at r4+232 -> 0x89064E50 & g_Gfx+704
+inline bool n_88F38BF0(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   uint32_t ea = ctx.r4.u32 + 232u;
@@ -496,8 +497,8 @@ inline bool n_88F03A60(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 16. ENABLEMOTIONVECTOR (sub_88F04620): u32 at r4+228 -> 0x8901F4E7
-inline bool n_88F04620(PPCContext& ctx, uint8_t* base) {
+// 16. ENABLEMOTIONVECTOR (sub_88F39590): u32 at r4+228 -> 0x8905F606
+inline bool n_88F39590(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   uint32_t ea = ctx.r4.u32 + 228u;
@@ -513,8 +514,8 @@ inline bool n_88F04620(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 17. SET_Z_FAR (sub_88F07A88): float at r4+232 -> g_Gfx+600 & camera far plane
-inline bool n_88F07A88(PPCContext& ctx, uint8_t* base) {
+// 17. SET_Z_FAR (sub_88F3C238): float at r4+232 -> g_Gfx+600 & camera far plane
+inline bool n_88F3C238(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   uint32_t ea = ctx.r4.u32 + 232u;
@@ -530,8 +531,8 @@ inline bool n_88F07A88(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 18. TRAFFICMAXCOUNT (sub_88F088C8): u32 at r4+228
-inline bool n_88F088C8(PPCContext& ctx, uint8_t* base) {
+// 18. TRAFFICMAXCOUNT (sub_88F3CE20): u32 at r4+228
+inline bool n_88F3CE20(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   uint32_t ea = ctx.r4.u32 + 228u;
@@ -546,9 +547,9 @@ inline bool n_88F088C8(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 19. GraphicsSettings::Apply (sub_88C37640): r3 = g_Gfx struct.
+// 19. GraphicsSettings::Apply (sub_88C575A8): r3 = g_Gfx struct.
 // Logs full g_Gfx values and applies tweaks for any field whose INI setter did NOT run.
-inline bool n_88C37640(PPCContext& ctx, uint8_t* base) {
+inline bool n_88C575A8(PPCContext& ctx, uint8_t* base) {
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   const uint32_t g = ctx.r3.u32;
@@ -609,65 +610,65 @@ inline bool n_88C37640(PPCContext& ctx, uint8_t* base) {
   return false;
 }
 
-// 20. RenderPipeline init (sub_88F14460, runs right before sub_88F1A910 allocates RTs).
+// 20. RenderPipeline init (sub_88F484C0, runs right before sub_88F4E9C8 allocates RTs).
 // Fallback: if neither INI setters nor GraphicsSettings::Apply touched a .data global,
 // apply our tweaks directly to .data before RT allocation, and log all live .data globals.
-inline bool n_88F14460(PPCContext& ctx, uint8_t* base) {
+inline bool n_88F484C0(PPCContext& ctx, uint8_t* base) {
   gfx::g_render_pipeline_ea.store(ctx.r3.u32, std::memory_order_release);
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
   if (!gfx::g_pipe_done.exchange(true, std::memory_order_relaxed)) {
     const uint32_t seen = gfx::g_seen_mask.load(std::memory_order_relaxed);
     if (!(seen & gfx::kLodFactor) && std::fabs(t->lod_scale - 1.0f) >= 1e-4f)
-      gfx::StF32(base, 0x89025F00u, gfx::LdF32(base, 0x89025F00u) * t->lod_scale);
+      gfx::StF32(base, 0x89065A5Cu, gfx::LdF32(base, 0x89065A5Cu) * t->lod_scale);
     if (!(seen & gfx::kMapLodScale) && std::fabs(t->map_lod_scale - 1.0f) >= 1e-4f)
-      gfx::StF32(base, 0x89022190u, gfx::LdF32(base, 0x89022190u) * t->map_lod_scale);
+      gfx::StF32(base, 0x89062248u, gfx::LdF32(base, 0x89062248u) * t->map_lod_scale);
     if (!(seen & gfx::kMapAlwaysVis) && t->map_always_vis_radius >= 0.0f)
-      gfx::StF32(base, 0x89022194u, t->map_always_vis_radius);
+      gfx::StF32(base, 0x8906224Cu, t->map_always_vis_radius);
     if (!(seen & gfx::kMassInstMax) && std::fabs(t->massinstance_scale - 1.0f) >= 1e-4f)
-      gfx::StU32(base, 0x8902298Cu, gfx::ScaleU32(gfx::LdU32(base, 0x8902298Cu), t->massinstance_scale, 32u));
+      gfx::StU32(base, 0x89062A64u, gfx::ScaleU32(gfx::LdU32(base, 0x89062A64u), t->massinstance_scale, 32u));
     if (!(seen & gfx::kMassInstCube)) {
       if (std::fabs(t->cubemap_vis_scale - 1.0f) >= 1e-4f)
-        gfx::StU32(base, 0x89022990u, gfx::ScaleU32(gfx::LdU32(base, 0x89022990u), t->cubemap_vis_scale, 0u));
+        gfx::StU32(base, 0x89062A68u, gfx::ScaleU32(gfx::LdU32(base, 0x89062A68u), t->cubemap_vis_scale, 0u));
       if (t->cubemap_min_size > 0.0f)
-        gfx::StF32(base, 0x890228C4u, t->cubemap_min_size);
+        gfx::StF32(base, 0x8906299Cu, t->cubemap_min_size);
     }
     if (!(seen & gfx::kGrassPerEdge) && std::fabs(t->grass_scale - 1.0f) >= 1e-4f)
-      gfx::StU32(base, 0x8902268Cu, gfx::ScaleU32(gfx::LdU32(base, 0x8902268Cu), t->grass_scale, 0u));
+      gfx::StU32(base, 0x89062744u, gfx::ScaleU32(gfx::LdU32(base, 0x89062744u), t->grass_scale, 0u));
     if (!(seen & gfx::kEnvMapRes)) {
-      if (t->envmap_res_player > 0) gfx::StU32(base, 0x89024B08u, uint32_t(t->envmap_res_player));
-      if (t->envmap_res_opp > 0) gfx::StU32(base, 0x89024B0Cu, uint32_t(t->envmap_res_opp));
+      if (t->envmap_res_player > 0) gfx::StU32(base, 0x89064B2Cu, uint32_t(t->envmap_res_player));
+      if (t->envmap_res_opp > 0) gfx::StU32(base, 0x89064B30u, uint32_t(t->envmap_res_opp));
     }
     if (!(seen & gfx::kShadowRes) && std::fabs(t->shadow_res_scale - 1.0f) >= 1e-4f) {
-      for (uint32_t a = 0x89024B10u; a <= 0x89024B1Cu; a += 4u)
+      for (uint32_t a = 0x89064B34u; a <= 0x89064B40u; a += 4u)
         gfx::StU32(base, a, gfx::ScaleShadowRes(gfx::LdU32(base, a), t->shadow_res_scale));
     }
     if (!(seen & gfx::kCarLodScale) && std::fabs(t->car_lod_scale - 1.0f) >= 1e-4f)
-      gfx::StF32(base, 0x89024E2Cu, gfx::LdF32(base, 0x89024E2Cu) * t->car_lod_scale);
+      gfx::StF32(base, 0x89064E50u, gfx::LdF32(base, 0x89064E50u) * t->car_lod_scale);
     if (!(seen & gfx::kMotionVec) && t->motion_vector >= 0)
-      gfx::StU8(base, 0x8901F4E7u, uint8_t(t->motion_vector ? 1u : 0u));
+      gfx::StU8(base, 0x8905F606u, uint8_t(t->motion_vector ? 1u : 0u));
     if (t->log) {
       char buf[320];
       std::snprintf(
           buf, sizeof(buf),
           "RenderPipelineInit(.data, seen=0x%X): lod=%.3f map_lod=%.3f vis_r=%.1f mass=%u cube=%u(min=%.1f) "
           "grass=%u env=(%u,%u) car_lod=%.3f shd=(%u,%u,%u,%u) mv=%u",
-          seen, gfx::LdF32(base, 0x89025F00u), gfx::LdF32(base, 0x89022190u), gfx::LdF32(base, 0x89022194u),
-          gfx::LdU32(base, 0x8902298Cu), gfx::LdU32(base, 0x89022990u), gfx::LdF32(base, 0x890228C4u),
-          gfx::LdU32(base, 0x8902268Cu), gfx::LdU32(base, 0x89024B08u), gfx::LdU32(base, 0x89024B0Cu),
-          gfx::LdF32(base, 0x89024E2Cu), gfx::LdU32(base, 0x89024B10u), gfx::LdU32(base, 0x89024B14u),
-          gfx::LdU32(base, 0x89024B18u), gfx::LdU32(base, 0x89024B1Cu), uint32_t(gfx::LdU8(base, 0x8901F4E7u)));
+          seen, gfx::LdF32(base, 0x89065A5Cu), gfx::LdF32(base, 0x89062248u), gfx::LdF32(base, 0x8906224Cu),
+          gfx::LdU32(base, 0x89062A64u), gfx::LdU32(base, 0x89062A68u), gfx::LdF32(base, 0x8906299Cu),
+          gfx::LdU32(base, 0x89062744u), gfx::LdU32(base, 0x89064B2Cu), gfx::LdU32(base, 0x89064B30u),
+          gfx::LdF32(base, 0x89064E50u), gfx::LdU32(base, 0x89064B34u), gfx::LdU32(base, 0x89064B38u),
+          gfx::LdU32(base, 0x89064B3Cu), gfx::LdU32(base, 0x89064B40u), uint32_t(gfx::LdU8(base, 0x8905F606u)));
       gfx::Log(buf);
     }
   }
   return false;
 }
 
-// 21. Per-frame world LOD controller (sub_88F13930, called once/frame by sub_88E32628).
-// Drives g_edRender->lod_scale (0x89364044) and lod_scale_sq (0x89364048), which all 10 world/prop/
-// foliage/shadow LOD & culling functions read every frame (sub_88FBB340, sub_88FBB2C8, sub_88D220E8,
-// sub_88AC8A00, sub_88AC8340, sub_88AC6890, sub_88AC35E8, sub_88AD7730, sub_881CB830, sub_88292FA0).
-inline bool n_88F13930(PPCContext& ctx, uint8_t* base) {
+// 21. Per-frame world LOD controller (sub_88F47988, called once/frame by sub_88E650E8).
+// Drives g_edRender->lod_scale (0x893D6AC4) and lod_scale_sq (0x893D6AC8), which all 10 world/prop/
+// foliage/shadow LOD & culling functions read every frame (sub_88FF7300, sub_88FF7298, sub_88D4CD30,
+// sub_88ADFAC8, sub_88ADF408, sub_88ADD9C8, sub_88ADAA70, sub_88AEC680, sub_881CCB00, sub_8829DC30).
+inline bool n_88F47988(PPCContext& ctx, uint8_t* base) {
   (void)ctx;
   const auto* t = gfx::GetTweaks();
   if (!t) return false;
@@ -705,8 +706,8 @@ inline bool n_88F13930(PPCContext& ctx, uint8_t* base) {
     cur_s = base_s;
   }
 
-  gfx::StF32(base, 0x89364044u, cur_s);
-  gfx::StF32(base, 0x89364048u, cur_s * cur_s);
+  gfx::StF32(base, 0x893D6AC4u, cur_s);
+  gfx::StF32(base, 0x893D6AC8u, cur_s * cur_s);
 
   if (t->log && (++frame_cnt == 1u || (frame_cnt % 300u) == 0u)) {
     char buf[128];
@@ -718,7 +719,7 @@ inline bool n_88F13930(PPCContext& ctx, uint8_t* base) {
 }
 
 // 22. Per-pass render rate throttling (tdu2_render_rates, modeled after gtav-nx gtav_render_rates.cpp).
-// Intercepts edRender::ExecuteRenderPasses (sub_889D8B48) and edRender::BuildRenderPassJobs (sub_889D8C08).
+// Intercepts edRender::ExecuteRenderPasses (sub_889EE430) and edRender::BuildRenderPassJobs (sub_889EE4F0).
 // Uses TDU2's native pass table at g_RenderPipeline + 0x1664C (86 entries x 44 bytes: +0 = edRenderPass*,
 // +20 = pass name C-string; edRenderPass+8 = uint8_t enabled).
 // Temporarily masks off throttled passes right before TDU2 collects active passes and restores the exact
@@ -792,7 +793,7 @@ inline void ApplyPassRates(uint8_t* base, const Tdu2GfxTweaks* t, SavedPassMask&
   static std::atomic<uint32_t> s_frame{0};
   const uint32_t frame = s_frame.fetch_add(1u, std::memory_order_relaxed);
   uint32_t pipe_ea = g_render_pipeline_ea.load(std::memory_order_acquire);
-  if (pipe_ea == 0u) pipe_ea = 0x8908D550u;  // static g_RenderPipeline fallback
+  if (pipe_ea == 0u) pipe_ea = 0x890D24D0u;  // static g_RenderPipeline fallback
   const uint32_t table_ea = pipe_ea + 0x1664Cu;
 
   const bool do_log = t->pass_log && (frame == 400u || frame == 1400u || frame == 2400u);
@@ -845,7 +846,7 @@ inline void RestorePassRates(uint8_t* base, const SavedPassMask& saved) {
 
 }  // namespace gfx
 
-inline bool n_889D8C08(PPCContext& ctx, uint8_t* base) {
+[[gnu::always_inline]] inline bool n_889EE4F0(PPCContext& ctx, uint8_t* base) {
   thread_local bool in_hook = false;
   if (in_hook) return false;
   const auto* t = gfx::GetTweaks();
@@ -854,13 +855,13 @@ inline bool n_889D8C08(PPCContext& ctx, uint8_t* base) {
   gfx::ApplyPassRates(base, t, saved, "MT");
   if (saved.count == 0u) return false;
   in_hook = true;
-  __imp__sub_889D8C08(ctx, base);
+  __imp__sub_889EE4F0(ctx, base);
   in_hook = false;
   gfx::RestorePassRates(base, saved);
   return true;
 }
 
-inline bool n_889D8B48(PPCContext& ctx, uint8_t* base) {
+[[gnu::always_inline]] inline bool n_889EE430(PPCContext& ctx, uint8_t* base) {
   thread_local bool in_hook = false;
   if (in_hook) return false;
   const auto* t = gfx::GetTweaks();
@@ -869,7 +870,7 @@ inline bool n_889D8B48(PPCContext& ctx, uint8_t* base) {
   gfx::ApplyPassRates(base, t, saved, "Sync");
   if (saved.count == 0u) return false;
   in_hook = true;
-  __imp__sub_889D8B48(ctx, base);
+  __imp__sub_889EE430(ctx, base);
   in_hook = false;
   gfx::RestorePassRates(base, saved);
   return true;

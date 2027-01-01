@@ -1,18 +1,18 @@
 // tdu2-nx: hand-written bit-exact ARM64 NEON / C++ natives for TestDrive2_DLL's hottest guest functions.
 // Covers ~19.2% of ALL real-Switch TestDrive2_DLL guest arc activity (4.42B / 23.08B arcs):
-//   1. sub_88FA4EB0 (7.833%) - Audio multichannel VMX mix-accumulate (dst += gain * src)
-//   2. sub_88FA4BA0 (1.643%) + sub_88342E70 (2.188%) - MS-ADPCM block decoder (3.831%)
-//   3. sub_889A2548 (2.165%) - Audio multi-bus VMX sum (dst += src[k])
+//   1. sub_88FE08C8 (7.833%) - Audio multichannel VMX mix-accumulate (dst += gain * src)
+//   2. sub_88FE05B8 (1.643%) + sub_8834F610 (2.188%) - MS-ADPCM block decoder (3.831%)
+//   3. sub_889B6E20 (2.165%) - Audio multi-bus VMX sum (dst += src[k])
 //   4. sub_889C3148 (1.790%) - Eden RenderStateCache::SetVertexShaderConstantF (NEON 4-float compare+dirty)
-//   5. sub_88600BC0 (1.337%) - XDK CRT memcpy
-//   6. sub_8839B768 (0.798%) - D3D9 SetVertexShaderConstantF
+//   5. sub_88611250 (1.337%) - XDK CRT memcpy
+//   6. sub_883A82C8 (0.798%) - D3D9 SetVertexShaderConstantF
 //   7. sub_889C3060 (0.501%) - Eden RenderStateCache::SetPixelShaderConstantF (NEON 4-float compare+dirty)
-//   8. sub_886018F0 (0.430%) - XDK CRT memset
-//   9. sub_885FC208 (0.214%) - XDK CRT sin (exact TDU2 rodata polynomial)
-//  10. sub_8839B840 (0.170%) - D3D9 SetPixelShaderConstantF
-//  11. sub_885FDBC0 (0.069%) - XDK CRT exp (exact TDU2 rodata Pade)
-//  12. sub_885FC600 (0.019%) - XDK CRT memmove
-//  13. sub_88601048 (0.017%) - XDK CRT small/unaligned memcpy
+//   8. sub_88611EF0 (0.430%) - XDK CRT memset
+//   9. sub_8860CB48 (0.214%) - XDK CRT sin (exact TDU2 rodata polynomial)
+//  10. sub_883A83A0 (0.170%) - D3D9 SetPixelShaderConstantF
+//  11. sub_8860E248 (0.069%) - XDK CRT exp (exact TDU2 rodata Pade)
+//  12. sub_8860B010 (0.019%) - XDK CRT memmove
+//  13. sub_886116D8 (0.017%) - XDK CRT small/unaligned memcpy
 // Every native returns false to DECLINE any edge case (overlap, unaligned, 4GB wrap) before writing anything,
 // falling through to the recompiled original immediately.
 #pragma once
@@ -21,13 +21,18 @@
 #include <cstdint>
 #include <cstring>
 
+#if defined(REX_FIXED_CTX)
+#include <rex/ppc/fixed_ctx_off.h>
+#define TDU2_RESTORE_FIXED_CTX 1
+#endif
+
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
 
-// Forward declarations for guest helpers invoked from native sub_881A9A40.
-DECLARE_REX_FUNC(sub_881A9808);
-DECLARE_REX_FUNC(sub_88FBBAE0);
+// Forward declarations for guest helpers invoked from native sub_881AB8A0.
+DECLARE_REX_FUNC(sub_881AB678);
+DECLARE_REX_FUNC(sub_88FF7AA8);
 
 namespace tdu2::natives {
 
@@ -241,7 +246,7 @@ static constexpr int32_t kAdpcmNibble[16] = {
 }
 
 template <uint32_t kFirst, uint32_t kMaskOff>
-[[gnu::always_inline]] inline bool D3DConstantsUpload(PPCContext& __restrict ctx, uint8_t* base) {
+[[gnu::always_inline]] inline bool D3DConstantsUpload(PPCContext& ctx, uint8_t* base) {
   if (ctx.r6.u64 >> 32) [[unlikely]] return false;
   const uint32_t count = ctx.r6.u32, src = ctx.r5.u32, mask = ctx.r3.u32 + kMaskOff;
   const uint32_t dst = (((ctx.r4.u32 + kFirst) << 4) + ctx.r3.u32) & ~15u;
@@ -273,118 +278,11 @@ template <uint32_t kFirst, uint32_t kMaskOff>
   return true;
 }
 
-// Eden RenderStateCache::Set{Vertex,Pixel}ShaderConstantF (sub_889C3148 / sub_889C3060)
-template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t kMinOff>
-[[gnu::always_inline]] inline bool EdenSetConstantsF(PPCContext& __restrict ctx, uint8_t* base) {
-  const uint32_t obj = ctx.r3.u32;
-  const uint32_t start = ctx.r4.u32;
-  const uint32_t src = ctx.r5.u32;
-  const uint32_t count = ctx.r6.u32;
-  const uint32_t end = start + count;
-  if (end >= 256u || start >= end) {
-    ctx.r3.u64 = 0;
-    return true;
-  }
-  const uint32_t c_addr = obj + kConstBase + (start << 4);
-  const uint32_t c_bytes = count << 4;
-  const uint32_t d_addr = obj + kDirtyBase + (start << 2);
-  const uint32_t d_bytes = count << 2;
-  if (!Straight(obj, kConstBase + 4096u) || !Straight(src, c_bytes)) [[unlikely]] return false;
-  if (Overlap(src, c_bytes, obj, kConstBase + 4096u)) [[unlikely]] return false;
-
-  ctx.fpscr.disableFlushMode();
-  Fence();
-
-  uint8_t* cp = Raw(base, c_addr);
-  uint8_t* dp = Raw(base, d_addr);
-  const uint8_t* sp = Raw(base, src);
-  uint32_t first_dirty = 0xFFFFFFFFu;
-  uint32_t last_dirty = 0;
-
-#if defined(__aarch64__)
-  const uint32x4_t exp_mask = vdupq_n_u32(0x7F800000u);
-  uint32x4_t any_exp_ff = vdupq_n_u32(0u);
-  for (uint32_t i = 0; i < count; ++i) {
-    const uint8_t* si = sp + (i << 4);
-    uint8_t* ci = cp + (i << 4);
-    uint8x16_t raw_c = vld1q_u8(ci);
-    uint8x16_t raw_s = vld1q_u8(si);
-    float32x4_t fc = vreinterpretq_f32_u8(vrev32q_u8(raw_c));
-    float32x4_t fs = vreinterpretq_f32_u8(vrev32q_u8(raw_s));
-    uint32x4_t eq = vceqq_f32(fc, fs);
-    if (vminvq_u32(eq) == 0xFFFFFFFFu) continue;
-    // Defer SNaN exponent reduction out of the hot loop to eliminate per-reg umaxv+fmov stall.
-    uint32x4_t su = vreinterpretq_u32_f32(fs);
-    any_exp_ff = vorrq_u32(any_exp_ff, vceqq_u32(vandq_u32(su, exp_mask), exp_mask));
-    vst1q_u8(ci, raw_s);
-    St32(dp + (i << 2), 1u);
-    const uint32_t reg = start + i;
-    if (first_dirty == 0xFFFFFFFFu) first_dirty = reg;
-    last_dirty = reg;
-  }
-  if (__builtin_expect(vmaxvq_u32(any_exp_ff) != 0u, 0)) {
-    const uint32_t first_i = first_dirty - start;
-    const uint32_t last_i = last_dirty - start;
-    for (uint32_t i = first_i; i <= last_i; ++i) {
-      if (Ld32(dp + (i << 2)) == 0u) continue;
-      uint8_t* ci = cp + (i << 4);
-      for (int k = 0; k < 4; ++k) {
-        uint32_t b = Ld32(ci + (k << 2));
-        uint32_t qb = rex::ppc::QuietSingleBits(b);
-        if (qb != b) St32(ci + (k << 2), qb);
-      }
-    }
-  }
-#else
-  for (uint32_t i = 0; i < count; ++i) {
-    const uint8_t* si = sp + (i << 4);
-    uint8_t* ci = cp + (i << 4);
-    uint32_t cw[4], sw[4];
-    std::memcpy(cw, ci, 16);
-    std::memcpy(sw, si, 16);
-    bool same = true;
-    for (int k = 0; k < 4; ++k) {
-      float fc = F32(__builtin_bswap32(cw[k]));
-      float fs = F32(__builtin_bswap32(sw[k]));
-      if (!(fc == fs)) {
-        same = false;
-        break;
-      }
-    }
-    if (same) continue;
-    for (int k = 0; k < 4; ++k) {
-      uint32_t b = rex::ppc::QuietSingleBits(__builtin_bswap32(sw[k]));
-      St32(ci + k * 4, b);
-    }
-    St32(dp + (i << 2), 1u);
-    const uint32_t reg = start + i;
-    if (first_dirty == 0xFFFFFFFFu) first_dirty = reg;
-    last_dirty = reg;
-  }
-#endif
-
-  if (first_dirty != 0xFFFFFFFFu) {
-    const uint32_t touch_off = first_dirty - start;
-    const uint32_t touch_cnt = last_dirty - first_dirty + 1u;
-    CardRange(base, c_addr + (touch_off << 4), touch_cnt << 4);
-    CardRange(base, d_addr + (touch_off << 2), touch_cnt << 2);
-    uint8_t* pmax = Raw(base, obj + kMaxOff);
-    uint8_t* pmin = Raw(base, obj + kMinOff);
-    uint32_t cur_max = Ld32(pmax);
-    uint32_t cur_min = Ld32(pmin);
-    if (last_dirty > cur_max) St32(pmax, last_dirty);
-    if (first_dirty < cur_min) St32(pmin, first_dirty);
-    CardRange(base, obj + kMaxOff, 8);
-  }
-  ctx.r3.u64 = 0;
-  return true;
-}
-
 }  // namespace detail
 
-// 1. sub_88FA4EB0 (7.833% of ALL TDU2_DLL arcs) - Audio multichannel VMX mix-accumulate:
+// 1. sub_88FE08C8 (7.833% of ALL TDU2_DLL arcs) - Audio multichannel VMX mix-accumulate:
 //    r3 = src_channels, r4 = dst, r5 = num_channels (s32), r6 = num_samples (s32), r7 = gains[r5] (BE f32)
-[[gnu::always_inline]] inline bool n_88FA4EB0(PPCContext& __restrict ctx, uint8_t* base) {
+[[gnu::always_inline]] inline bool n_88FE08C8(PPCContext& ctx, uint8_t* base) {
   const int32_t nch = ctx.r5.s32;
   if (nch <= 0) return true;
   const int32_t nsamp = ctx.r6.s32;
@@ -502,9 +400,9 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
   return true;
 }
 
-// 2. sub_88FA4BA0 (1.643% + 2.188% from sub_88342E70 = 3.831%) - MS-ADPCM block decoder:
+// 2. sub_88FE05B8 (1.643% + 2.188% from sub_8834F610 = 3.831%) - MS-ADPCM block decoder:
 //    r3 = src_block (bytes swapped in-place at +1..+6!), r4 = block_bytes, r5 = dst_pcm, r6 = coeff_table
-[[gnu::always_inline]] inline bool n_88FA4BA0(PPCContext& __restrict ctx, uint8_t* base) {
+[[gnu::always_inline]] inline bool n_88FE05B8(PPCContext& ctx, uint8_t* base) {
   const uint32_t src = ctx.r3.u32;
   const int32_t blen = ctx.r4.s32;
   const uint32_t dst = ctx.r5.u32;
@@ -558,8 +456,8 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
   return true;
 }
 
-// 3. sub_88342E70 (standalone MS-ADPCM nibble decoder for any remaining callers)
-[[gnu::always_inline]] inline bool n_88342E70(PPCContext& __restrict ctx, uint8_t* base) {
+// 3. sub_8834F610 (standalone MS-ADPCM nibble decoder for any remaining callers)
+[[gnu::always_inline]] inline bool n_8834F610(PPCContext& ctx, uint8_t* base) {
   const uint32_t nib = ctx.r3.u32;
   if (nib >= 16u) [[unlikely]] return false;
   const int32_t c1 = ctx.r4.s32;
@@ -590,9 +488,9 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
   return true;
 }
 
-// 4. sub_889A2548 (2.165% of ALL TDU2_DLL arcs) - Audio multi-bus VMX sum:
+// 4. sub_889B6E20 (2.165% of ALL TDU2_DLL arcs) - Audio multi-bus VMX sum:
 //    r3 = u32* src_ptrs, r4 = num_sources, r5 = dst_base, r6 = num_samples, r7 = num_channels
-[[gnu::always_inline]] inline bool n_889A2548(PPCContext& __restrict ctx, uint8_t* base) {
+[[gnu::always_inline]] inline bool n_889B6E20(PPCContext& ctx, uint8_t* base) {
   const uint32_t nch = ctx.r7.u32;
   const uint32_t nsrc = ctx.r4.u32;
   const uint32_t vecs = ctx.r6.u32 >> 2;
@@ -699,24 +597,19 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
   return true;
 }
 
-// 5 & 6. Eden RenderStateCache::SetVertexShaderConstantF (1.790%) & SetPixelShaderConstantF (0.501%)
-[[gnu::always_inline]] inline bool n_889C3148(PPCContext& __restrict ctx, uint8_t* base) {
-  return detail::EdenSetConstantsF<460u, 2544u, 2516u, 2520u>(ctx, base);
-}
-[[gnu::always_inline]] inline bool n_889C3060(PPCContext& __restrict ctx, uint8_t* base) {
-  return detail::EdenSetConstantsF<1488u, 6640u, 2524u, 2528u>(ctx, base);
-}
+// 5 & 6. Mandatory 04 refactored Eden Set{Vertex,Pixel}ShaderConstantF into thin wrappers
+// around D3D9 Set{Vertex,Pixel}ShaderConstantF (sub_883A82C8 / sub_883A83A0, hooked below).
 
 // 7 & 8. D3D9 SetVertexShaderConstantF (0.798%) & SetPixelShaderConstantF (0.170%)
-[[gnu::always_inline]] inline bool n_8839B768(PPCContext& __restrict ctx, uint8_t* base) {
+[[gnu::always_inline]] inline bool n_883A82C8(PPCContext& ctx, uint8_t* base) {
   return detail::D3DConstantsUpload<120u, 0u>(ctx, base);
 }
-[[gnu::always_inline]] inline bool n_8839B840(PPCContext& __restrict ctx, uint8_t* base) {
+[[gnu::always_inline]] inline bool n_883A83A0(PPCContext& ctx, uint8_t* base) {
   return detail::D3DConstantsUpload<376u, 8u>(ctx, base);
 }
 
-// 9. sub_88600BC0 (1.337%) - XDK CRT memcpy
-[[gnu::always_inline]] inline bool n_88600BC0(PPCContext& __restrict ctx, uint8_t* base) {
+// 9. sub_88611250 (1.337%) - XDK CRT memcpy
+[[gnu::always_inline]] inline bool n_88611250(PPCContext& ctx, uint8_t* base) {
   const uint32_t dst = ctx.r3.u32, src = ctx.r4.u32, n = ctx.r5.u32, slot = ctx.r1.u32 - 8u;
   if (!detail::Straight(slot, 8u)) [[unlikely]] return false;
   if (n) {
@@ -742,8 +635,8 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
   return true;
 }
 
-// 10. sub_886018F0 (0.430%) - XDK CRT memset
-[[gnu::always_inline]] inline bool n_886018F0(PPCContext& __restrict ctx, uint8_t* base) {
+// 10. sub_88611EF0 (0.430%) - XDK CRT memset
+[[gnu::always_inline]] inline bool n_88611EF0(PPCContext& ctx, uint8_t* base) {
   if (ctx.r5.u64 >> 32) [[unlikely]] return false;
   const uint32_t dst = ctx.r3.u32, n = ctx.r5.u32;
   if (n == 0) return true;
@@ -758,8 +651,8 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
   return true;
 }
 
-// 11. sub_885FC600 (0.019%) - XDK CRT memmove
-[[gnu::always_inline]] inline bool n_885FC600(PPCContext& __restrict ctx, uint8_t* base) {
+// 11. sub_8860B010 (0.019%) - XDK CRT memmove
+[[gnu::always_inline]] inline bool n_8860B010(PPCContext& ctx, uint8_t* base) {
   if (ctx.r5.u64 >> 32) [[unlikely]] return false;
   const uint32_t dst = ctx.r3.u32, src = ctx.r4.u32, n = ctx.r5.u32;
   if (dst == src || n == 0) return true;
@@ -778,8 +671,8 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
   return true;
 }
 
-// 12. sub_88601048 (0.017%) - XDK CRT small/unaligned memcpy
-[[gnu::always_inline]] inline bool n_88601048(PPCContext& __restrict ctx, uint8_t* base) {
+// 12. sub_886116D8 (0.017%) - XDK CRT small/unaligned memcpy
+[[gnu::always_inline]] inline bool n_886116D8(PPCContext& ctx, uint8_t* base) {
   const uint64_t d64 = ctx.r3.u64, s64 = ctx.r4.u64, n64 = ctx.r5.u64;
   if (n64 >= 0x80000000ull) [[unlikely]] return false;
   const uint32_t d = uint32_t(d64), src = uint32_t(s64), n = uint32_t(n64);
@@ -822,8 +715,8 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
   return true;
 }
 
-// 13. sub_885FC208 (0.214%) - XDK CRT sin (exact TDU2 rodata constants from 0x88FFE238 / 0x8800AF78 / 0x88FFEB38)
-[[gnu::always_inline]] inline bool n_885FC208(PPCContext& __restrict ctx, uint8_t* base) {
+// 13. sub_8860CB48 (0.214%) - XDK CRT sin (exact TDU2 rodata constants from 0x88FFE238 / 0x8800AF78 / 0x88FFEB38)
+[[gnu::always_inline]] inline bool n_8860CB48(PPCContext& ctx, uint8_t* base) {
   const uint32_t sp = ctx.r1.u32;
   if (!detail::Straight(sp - 32u, 32u)) [[unlikely]] return false;
   const double x = ctx.f1.f64;
@@ -878,8 +771,8 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
   return true;
 }
 
-// 14. sub_885FDBC0 (0.069%) - XDK CRT exp (exact TDU2 rodata constants from 0x88FFE348)
-[[gnu::always_inline]] inline bool n_885FDBC0(PPCContext& __restrict ctx, uint8_t* base) {
+// 14. sub_8860E248 (0.069%) - XDK CRT exp (exact TDU2 rodata constants from 0x88FFE348)
+[[gnu::always_inline]] inline bool n_8860E248(PPCContext& ctx, uint8_t* base) {
   const uint32_t sp = ctx.r1.u32;
   if (!detail::Straight(sp - 16u, 8u)) [[unlikely]] return false;
   const double x = ctx.f1.f64;
@@ -937,9 +830,9 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
   return true;
 }
 
-// 15. sub_886CB2D0 (0.647% of ALL TDU2_DLL arcs) - XMemSet128:
+// 15. sub_886DB9B0 (0.647% of ALL TDU2_DLL arcs) - XMemSet128:
 //     r3 = dst (128-aligned), r4 = fill byte (low 8 bits), r5 = size (rounded down to multiple of 128).
-[[gnu::always_inline]] inline bool n_886CB2D0(PPCContext& __restrict ctx, uint8_t* base) {
+[[gnu::always_inline]] inline bool n_886DB9B0(PPCContext& ctx, uint8_t* base) {
   const uint32_t dst = ctx.r3.u32;
   const uint32_t n = ctx.r5.u32 & ~127u;
   if (n == 0) return true;
@@ -949,9 +842,9 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
   return true;
 }
 
-// 16. sub_886CB6F0 (0.491% of ALL TDU2_DLL arcs) - XMemCpy:
+// 16. sub_886DBDD0 (0.491% of ALL TDU2_DLL arcs) - XMemCpy:
 //     r3 = dst, r4 = src, r5 = count; returns r3 = dst.
-[[gnu::always_inline]] inline bool n_886CB6F0(PPCContext& __restrict ctx, uint8_t* base) {
+[[gnu::always_inline]] inline bool n_886DBDD0(PPCContext& ctx, uint8_t* base) {
   const uint32_t dst = ctx.r3.u32, src = ctx.r4.u32, n = ctx.r5.u32;
   if (n == 0) return true;
   if (!detail::Straight(dst, n) || !detail::Straight(src, n)) [[unlikely]] return false;
@@ -969,9 +862,9 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
   return true;
 }
 
-// 17. sub_886CAEB0 (0.174% of ALL TDU2_DLL arcs) - XMemSet:
+// 17. sub_886DB510 (0.174% of ALL TDU2_DLL arcs) - XMemSet:
 //     r3 = dst, r4 = fill byte (low 8 bits), r5 = count; returns r3 = dst.
-[[gnu::always_inline]] inline bool n_886CAEB0(PPCContext& __restrict ctx, uint8_t* base) {
+[[gnu::always_inline]] inline bool n_886DB510(PPCContext& ctx, uint8_t* base) {
   const uint32_t dst = ctx.r3.u32, n = ctx.r5.u32;
   if (n == 0) return true;
   if (!detail::Straight(dst, n)) [[unlikely]] return false;
@@ -985,10 +878,10 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
   return true;
 }
 
-// 18. sub_889A8A08 (30.4% of XT@889AB4A0 audio thread on Switch!) - 16-bit PCM linear-interp resampler + volume ramp:
+// 18. sub_889BD2A0 (30.4% of XT@889BFD10 audio thread on Switch!) - 16-bit PCM linear-interp resampler + volume ramp:
 //     r3 = voice_obj, r4 = out_desc, r5 = pitch_inc, f1 = vol_step; returns r3 = samples written.
 //     Eliminates 2x per-sample BE 64-bit guest stack round-trips (std/lfd/fcfid) and per-sample store cards.
-[[gnu::always_inline]] inline bool n_889A8A08(PPCContext& __restrict ctx, uint8_t* base) {
+[[gnu::always_inline]] inline bool n_889BD2A0(PPCContext& ctx, uint8_t* base) {
   const uint32_t obj = ctx.r3.u32;
   const uint32_t desc = ctx.r4.u32;
   const int32_t pitch_inc = ctx.r5.s32;
@@ -1098,6 +991,77 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
     int32_t idx = phase >> 15;
     uint32_t i = 0;
 
+#if defined(__aarch64__)
+    if (pitch_inc == 0 && idx < src_limit) {
+      const int32_t step = rate >> 11;
+      // Compute exact number of iterations before idx >= src_limit.
+      uint32_t safe_n = n_out;
+      if (step > 0) {
+        const int64_t limit_phase = int64_t(src_limit) << 15;
+        const int64_t rem = (limit_phase - int64_t(phase) + int64_t(step) - 1) / int64_t(step);
+        if (rem < int64_t(safe_n)) safe_n = uint32_t(rem > 0 ? rem : 0);
+      }
+
+      if (step == 32768 && (uint32_t(phase) & 0x7FFFu) == 0u && safe_n >= 4u) {
+        // Unity 1.0x rate (frac == 0): interp == cur_f, 4 samples/iter via ARM64 NEON.
+        const uint32_t vec_n = safe_n & ~3u;
+        for (; i < vec_n; i += 4u) {
+          const uint16x4_t raw16 = vld1_u16(reinterpret_cast<const uint16_t*>(src_p + (uint32_t(idx) << 1)));
+          const int16x4_t s16 = vreinterpret_s16_u8(vrev16_u8(vreinterpret_u8_u16(raw16)));
+          const float32x4_t interp_v = vcvtq_f32_s32(vmovl_s16(s16));
+
+          float vols[4];
+          vols[0] = float(vol_d); vol_d = double(float(vol_d + vol_step));
+          vols[1] = float(vol_d); vol_d = double(float(vol_d + vol_step));
+          vols[2] = float(vol_d); vol_d = double(float(vol_d + vol_step));
+          vols[3] = float(vol_d); vol_d = double(float(vol_d + vol_step));
+          const float32x4_t vol_v = vld1q_f32(vols);
+
+          const uint8x16_t dst_raw = vld1q_u8(dst_p + (i << 2));
+          const float32x4_t dst_v = vreinterpretq_f32_u8(vrev32q_u8(dst_raw));
+          const float32x4_t out_v = vfmaq_f32(dst_v, interp_v, vol_v);
+          vst1q_u8(dst_p + (i << 2), vrev32q_u8(vreinterpretq_u8_f32(out_v)));
+
+          idx += 4;
+          phase += 4 * 32768;
+          prev_f = vgetq_lane_f32(interp_v, 3);
+        }
+      } else if (safe_n >= 4u) {
+        // Constant-rate resampled 4-wide NEON mix/accumulate with exact scalar interpolation.
+        const uint32_t vec_n = safe_n & ~3u;
+        const float32x4_t v_inv = vdupq_n_f32(kInv32768);
+        for (; i < vec_n; i += 4u) {
+          float cur_arr[4], prev_arr[4], frac_arr[4], vols[4];
+          for (int k = 0; k < 4; ++k) {
+            const uint32_t frac_i = uint32_t(phase) & 0x7FFFu;
+            phase += step;
+            const int32_t next_idx = phase >> 15;
+            const float cur_f = float(int16_t(detail::Ld16(src_p + (uint32_t(idx) << 1))));
+            cur_arr[k] = cur_f;
+            prev_arr[k] = prev_f;
+            frac_arr[k] = float(int32_t(frac_i));
+            vols[k] = float(vol_d);
+            vol_d = double(float(vol_d + vol_step));
+            if (idx < next_idx) {
+              prev_f = cur_f;
+              idx = next_idx;
+            }
+          }
+          const float32x4_t cur_v = vld1q_f32(cur_arr);
+          const float32x4_t prev_v = vld1q_f32(prev_arr);
+          const float32x4_t frac_v = vld1q_f32(frac_arr);
+          const float32x4_t prod_v = vmulq_f32(vsubq_f32(cur_v, prev_v), frac_v);
+          const float32x4_t interp_v = vfmaq_f32(prev_v, prod_v, v_inv);
+          const float32x4_t vol_v = vld1q_f32(vols);
+          const uint8x16_t dst_raw = vld1q_u8(dst_p + (i << 2));
+          const float32x4_t dst_v = vreinterpretq_f32_u8(vrev32q_u8(dst_raw));
+          const float32x4_t out_v = vfmaq_f32(dst_v, interp_v, vol_v);
+          vst1q_u8(dst_p + (i << 2), vrev32q_u8(vreinterpretq_u8_f32(out_v)));
+        }
+      }
+    }
+#endif
+
     for (; i < n_out; ++i) {
       if (idx >= src_limit) break;
       const uint32_t frac_i = uint32_t(phase) & 0x7FFFu;
@@ -1142,10 +1106,10 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
   return true;
 }
 
-// 19. sub_881A9A40 (8.3% of XT@889AB4A0 audio thread on Switch!) - 3D audio source k-center clustering:
+// 19. sub_881AB8A0 (8.3% of XT@889BFD10 audio thread on Switch!) - 3D audio source k-center clustering:
 //     r3 = mgr (16-byte aligned), f1 = min_threshold.
 //     Replaces 60-insn stack-bouncing VMX distance-sq blocks with pure scalar ARM64 float math.
-[[gnu::always_inline]] inline bool n_881A9A40(PPCContext& __restrict ctx, uint8_t* base) {
+[[gnu::always_inline]] inline bool n_881AB8A0(PPCContext& ctx, uint8_t* base) {
   const uint32_t mgr = ctx.r3.u32;
   const float threshold = float(ctx.f1.f64);
   if ((mgr & 15u) != 0u) [[unlikely]] return false;
@@ -1176,7 +1140,7 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
   // Initialize cluster 0 from item 0.
   ctx.r3.u64 = uint64_t(mgr + 18864u);
   ctx.r4.u64 = uint64_t(mgr + 2048u);
-  ::__imp__sub_881A9808(ctx, base);
+  ::__imp__sub_881AB678(ctx, base);
 
   max_k = int32_t(detail::Ld32(mp + 28684u));
   if (max_k <= 0) {
@@ -1238,7 +1202,7 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
     used[best_idx] = 1;
     ctx.r3.u64 = uint64_t(c_addr);
     ctx.r4.u64 = uint64_t(mgr + 2048u + uint32_t(best_idx) * 64u);
-    ::__imp__sub_881A9808(ctx, base);
+    ::__imp__sub_881AB678(ctx, base);
     ++num_clusters;
     max_k = int32_t(detail::Ld32(mp + 28684u));
     if (max_k > 64) max_k = 64;
@@ -1307,11 +1271,11 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
     }
   }
 
-  // Phase 3: Finalize each cluster via sub_88FBBAE0.
+  // Phase 3: Finalize each cluster via sub_88FF7AA8.
   const int32_t final_clusters = int32_t(detail::Ld32(mp + 28680u));
   for (int32_t c = 0; c < final_clusters; ++c) {
     ctx.r3.u64 = uint64_t(mgr + 18864u + uint32_t(c) * 640u);
-    ::__imp__sub_88FBBAE0(ctx, base);
+    ::__imp__sub_88FF7AA8(ctx, base);
   }
 
   ctx.r1.u32 = saved_r1;
@@ -1322,3 +1286,8 @@ template <uint32_t kDirtyBase, uint32_t kConstBase, uint32_t kMaxOff, uint32_t k
 
 #include "tdu2_gfx_tweaks.h"
 #include "tdu2_hot_natives2.h"
+
+#if defined(TDU2_RESTORE_FIXED_CTX)
+#undef TDU2_RESTORE_FIXED_CTX
+#include <rex/ppc/fixed_ctx_on.h>
+#endif

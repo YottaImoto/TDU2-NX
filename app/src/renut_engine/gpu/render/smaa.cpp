@@ -24,6 +24,11 @@
 // edges", "SMAA weights", "SMAA blend"). The same pixels each time: banjo_renut_diag_smaa_compare_s also runs SMAA itself
 // in its frames (its own edge detection, the full-screen weights and blending) and counts the pixels where they differ.
 #include "renut_engine/gpu/render/smaa.h"
+#include "renut_engine/gpu/render/composite_rule.h"  // port 821
+#include "renut_engine/gpu/render/composite_after_rule.h"  // the user (2026-12-18, Katamari)
+#include "renut_engine/gpu/render/ui_scale.h"  // port 2081: UiScaleWillRunLocked
+#include "renut_engine/gpu/render/fsr3.h"  // port 2081: Fsr3Chosen
+#include "renut_engine/gpu/render/flat_frame.h"  // port 2281: TakesLocked
 
 #include <bit>
 #include <chrono>
@@ -37,6 +42,9 @@
 #include <vector>
 
 #include <plume_render_interface.h>
+#if defined(PLUME_DEKO3D)
+#include <plume_deko3d.h>
+#endif
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 
@@ -45,11 +53,13 @@
 #include "renut_engine/gpu/backend/video.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 #include "renut_engine/gpu/log.h"
-#include "renut_engine/gpu/render/bound_textures.h"  // pgr4-nx (2026-12-11)
+#include "renut_engine/gpu/render/bound_textures.h"
+#include "renut_engine/gpu/render/compare_tga.h"  // pgr4-nx (2026-12-11)
 #include "renut_engine/gpu/render/surfaces.h"
 #include "renut_engine/gpu/render/textures.h"
+#include "renut_engine/packed_bytes.h"
 
-#include "../thirdparty/smaa/AreaTex.h"
+#include "../thirdparty/smaa/AreaTexPacked.h"  // port 1920: AreaTex.h's bytes (160 x 560, two a texel) as a zstd frame
 #include "../thirdparty/smaa/SearchTex.h"
 
 #include "host_shaders/smaa_blend_ps.spirv.h"
@@ -58,7 +68,10 @@
 #include "host_shaders/smaa_edge_quad_rows_ps.spirv.h"
 #include "host_shaders/smaa_edge_quad_verify_ps.spirv.h"
 #include "host_shaders/smaa_edge_ref_ps.spirv.h"
+#include "host_shaders/smaa_edge_short_ps.spirv.h"
 #include "host_shaders/smaa_vs.spirv.h"
+#include "host_shaders/smaa_weights_both_ps.spirv.h"
+#include "host_shaders/smaa_weights_high_both_ps.spirv.h"
 #include "host_shaders/smaa_weights_high_ps.spirv.h"
 #include "host_shaders/smaa_weights_ps.spirv.h"
 #if defined(PLUME_DEKO3D)
@@ -68,7 +81,10 @@
 #include "host_shaders/smaa_edge_quad_rows_ps.deko3d.h"
 #include "host_shaders/smaa_edge_quad_verify_ps.deko3d.h"
 #include "host_shaders/smaa_edge_ref_ps.deko3d.h"
+#include "host_shaders/smaa_edge_short_ps.deko3d.h"
 #include "host_shaders/smaa_vs.deko3d.h"
+#include "host_shaders/smaa_weights_both_ps.deko3d.h"
+#include "host_shaders/smaa_weights_high_both_ps.deko3d.h"
 #include "host_shaders/smaa_weights_high_ps.deko3d.h"
 #include "host_shaders/smaa_weights_ps.deko3d.h"
 #endif
@@ -79,7 +95,10 @@
 #include "host_shaders/smaa_edge_quad_rows_ps.dxil.h"
 #include "host_shaders/smaa_edge_quad_verify_ps.dxil.h"
 #include "host_shaders/smaa_edge_ref_ps.dxil.h"
+#include "host_shaders/smaa_edge_short_ps.dxil.h"
 #include "host_shaders/smaa_vs.dxil.h"
+#include "host_shaders/smaa_weights_both_ps.dxil.h"
+#include "host_shaders/smaa_weights_high_both_ps.dxil.h"
 #include "host_shaders/smaa_weights_high_ps.dxil.h"
 #include "host_shaders/smaa_weights_ps.dxil.h"
 #endif
@@ -98,6 +117,14 @@ REXCVAR_DEFINE_BOOL(pgr3_gpu_smaa_quad_rows, true, "PGR3/GPU",
                     "own 2x2 quad from the fine derivative too. The same edges, copy and mask; banjo_renut_diag_smaa_compare_s "
                     "checks it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Ports 2338 and 2339 (Sonic Unleashed's deko3d port, 2026-12-30): the same bits as the passes before them, which stay as the way back.
+REXCVAR_DEFINE_BOOL(renut_smaa_both_ends, true, "Renut",
+                    "SMAA's weights look for an edge's two ends at once, not for one after the other (both presets). The same weights; "
+                    "banjo_renut_diag_smaa_compare_s checks it");
+// (2339 is off: in Katamari's hub on the Switch, 31 December 2026, its pass took as long as before and the frame 0.04 ms more.)
+REXCVAR_DEFINE_BOOL(renut_smaa_edges_short, false, "Renut",
+                    "SMAA's edge pass asks first whether any of a pixel's four steps is an edge, and is done where none is (with pgr3_gpu_smaa_quad_rows). "
+                    "The same edges, copy and mask; banjo_renut_diag_smaa_compare_s checks it");
 // pgr4-nx (2026-12-05, the user's 24 h render-thread task; renut_smaa_target_framebuffers, A/B 254): the blend pass's
 // framebuffer (the target with the mask) kept for the last four target surfaces, not the last one. PGR4 resolves its
 // frames into two surfaces in turn, so the one framebuffer was made again every frame and the old one destroyed; a
@@ -160,6 +187,15 @@ struct Smaa {
   std::unique_ptr<plume::RenderShader> edge_ps_plain;
   std::unique_ptr<plume::RenderPipeline> weights_pipeline[2];
   PipelineMap edge_pipelines, blend_pipelines;
+  // Ports 2338, 2339: the faster forms, each made at its first use. One that cannot be made stays null: the form before it draws.
+  struct Faster {
+    bool tried = false;
+    std::unique_ptr<plume::RenderPipeline> pipeline;
+  };
+  bool edge_rows = false;  // edge_ps is the three-sample pass: what the short one stands in for
+  std::unique_ptr<plume::RenderShader> weights_both_ps[2], edge_short_ps;
+  Faster weights_both[2];
+  std::unordered_map<uint32_t, Faster> edges_short;  // by the target's format; 0: without the colour copy
   PassTexture area, search;
   bool lookup_uploaded = false;
   // At the target's host size and format.
@@ -247,6 +283,25 @@ std::unique_ptr<plume::RenderPipeline> MakePipeline(VideoState &s, plume::Render
   return pipeline;
 }
 
+// Ports 2338, 2339: 'f', made of 'ps' (and that of 'blob') the first time; null: it cannot be made.
+plume::RenderPipeline *FasterLocked(VideoState &s, Smaa::Faster &f, std::unique_ptr<plume::RenderShader> &ps, const HostShaderBlob &blob, const char *shader,
+                                    const plume::RenderFormat *formats, uint32_t count, DepthUse depth, const char *name) {
+  if (!f.tried) {
+    f.tried = true;
+    if (!ps)
+      ps = CreateHostShader(s.device.get(), blob, shader);
+    if (ps)
+      f.pipeline = MakePipeline(s, ps.get(), formats, count, false, depth, name);
+#if defined(PLUME_DEKO3D)
+    if (IsDeko3D() && f.pipeline && !plume::Deko3DPipelineValid(f.pipeline.get()))
+      f.pipeline.reset();  // (one whose shaders did not load is made all the same, and its draws are left out)
+#endif
+    if (!f.pipeline)
+      RGPU_WARN("[smaa] {} could not be made: the pass before it draws", shader);
+  }
+  return f.pipeline.get();
+}
+
 bool MakeShaders(VideoState &s) {
   Smaa &m = g_smaa;
   m.vs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_vs), "smaa_vs");
@@ -257,8 +312,9 @@ bool MakeShaders(VideoState &s) {
     m.edge_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_edge_quad_verify_ps), "smaa_edge_quad_verify_ps");
   // Port 794: the rows' step is a dFdy, which deko3d gets right only with uam patch 17 (renut_deko3d_uam_dfdy_exact; on other back
   // ends the second word is never read).
-  else if (quad && REXCVAR_GET(pgr3_gpu_smaa_quad_rows) && ::banjo::renut_gpu::Deko3DUamFlags2() == 0)
+  else if (quad && REXCVAR_GET(pgr3_gpu_smaa_quad_rows) && !(::banjo::renut_gpu::Deko3DUamFlags2() & 1u))  // (port 1203: bit 1 alone)
     m.edge_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_edge_quad_rows_ps), "smaa_edge_quad_rows_ps");
+  m.edge_rows = !verify && m.edge_ps;
   if (!verify && quad && !m.edge_ps)
     m.edge_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_edge_quad_ps), "smaa_edge_quad_ps");
   m.edge_quad = m.edge_ps != nullptr;
@@ -330,8 +386,17 @@ std::unique_ptr<plume::RenderFramebuffer> MakeFramebuffer(VideoState &s, std::in
   return s.device->createFramebuffer(plume::RenderFramebufferDesc(targets, count, depth));
 }
 
+constexpr uint32_t kAreaWidth = 160, kAreaHeight = 560;  // (AreaTex.h's)
+static_assert(areaTexPacked_size == kAreaWidth * kAreaHeight * 2);
 // SMAA's area (160 x 560, R8G8) and search (64 x 16, R8) textures, once. Rows padded to 256 bytes (D3D12's pitch).
-bool UploadLookups(VideoState &s) {
+[[gnu::cold]] bool UploadLookups(VideoState &s) {
+  const char *why = "";
+  const std::vector<uint8_t> area = UnpackBytes(areaTexPacked, sizeof(areaTexPacked), areaTexPacked_size, nullptr, &why);  // port 1920
+  if (area.empty()) {
+    RGPU_ERROR("[smaa] the area texture does not unpack ({}): SMAA stays off", why);
+    g_smaa.failed = true;
+    return false;
+  }
   plume::RenderCommandList *cmd = s.command_list;
   struct Lookup {
     PassTexture &t;
@@ -340,7 +405,7 @@ bool UploadLookups(VideoState &s) {
     plume::RenderFormat format;
   };
   const Lookup lookups[] = {
-      {g_smaa.area, areaTexBytes, AREATEX_WIDTH, AREATEX_HEIGHT, 2, plume::RenderFormat::R8G8_UNORM},
+      {g_smaa.area, area.data(), kAreaWidth, kAreaHeight, 2, plume::RenderFormat::R8G8_UNORM},
       {g_smaa.search, searchTexBytes, SEARCHTEX_WIDTH, SEARCHTEX_HEIGHT, 1, plume::RenderFormat::R8_UNORM},
   };
   cmd->setFramebuffer(nullptr);
@@ -380,7 +445,7 @@ bool Prepare(VideoState &s, HostSurface *surface, uint32_t width, uint32_t heigh
   if (!m.vs && !MakeShaders(s))
     return Fail("its shaders or pipelines");
   if (!m.area.texture &&
-      (!MakeLookup(s, m.area, AREATEX_WIDTH, AREATEX_HEIGHT, plume::RenderFormat::R8G8_UNORM, "renut SMAA area") ||
+      (!MakeLookup(s, m.area, kAreaWidth, kAreaHeight, plume::RenderFormat::R8G8_UNORM, "renut SMAA area") ||
        !MakeLookup(s, m.search, SEARCHTEX_WIDTH, SEARCHTEX_HEIGHT, plume::RenderFormat::R8_UNORM, "renut SMAA search")))
     return Fail("the lookup textures");
   if (!m.lookup_uploaded) {
@@ -493,11 +558,14 @@ bool Prepare(VideoState &s, HostSurface *surface, uint32_t width, uint32_t heigh
 // pgr4-nx (2026-12-11): 'bound', how many of the push's textures the pass reads (render/bound_textures.h: the deko3d
 // forms read them bound): the edges 1 (the source), the weights 3 (edges, area, search), the blend 2 (source, weights).
 void Draw(plume::RenderCommandList *cmd, plume::RenderFramebuffer *framebuffer, plume::RenderPipeline *pipeline,
-          const UtilityPush &push, uint32_t bound, uint32_t width, uint32_t height, float depth = -1.0f) {
+          const UtilityPush &push, uint32_t bound, uint32_t width, uint32_t height, float depth = -1.0f,
+          const int32_t *area = nullptr, int32_t more = 0) {
   cmd->setFramebuffer(framebuffer);
   cmd->setViewports(depth < 0.0f ? plume::RenderViewport(0.0f, 0.0f, float(width), float(height))
                                  : plume::RenderViewport(0.0f, 0.0f, float(width), float(height), depth, depth));
-  cmd->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
+  cmd->setScissors(area ? plume::RenderRect(std::max(area[0] - more, 0), std::max(area[1] - more, 0),
+                                            std::min(area[2] + more, int32_t(width)), std::min(area[3] + more, int32_t(height)))
+                        : plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
   cmd->setPipeline(pipeline);
   BindUtilityTextures(cmd, push, bound);
   cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
@@ -607,26 +675,10 @@ void WriteCompare(uint64_t frame) {
       return;
     }
   }
-  std::vector<uint8_t> pixels(size_t(c.width) * c.height * 3);
   for (uint32_t which = 0; which < 2 && c.texel_bytes == 4; ++which) {
-    for (uint32_t y = 0; y < c.height; ++y) {
-      const uint8_t *row = data[which] + size_t(y) * c.row_texels * 4;
-      uint8_t *out = pixels.data() + size_t(y) * c.width * 3;
-      for (uint32_t x = 0; x < c.width; ++x) {
-        out[x * 3 + 0] = row[x * 4 + (rgba ? 2 : 0)];  // TGA: blue, green, red
-        out[x * 3 + 1] = row[x * 4 + 1];
-        out[x * 3 + 2] = row[x * 4 + (rgba ? 0 : 2)];
-      }
-    }
     char name[64];
     std::snprintf(name, sizeof(name), "smaa_%03u_%s.tga", c.written, which ? "on" : "off");
-    if (std::FILE *f = std::fopen((folder / name).string().c_str(), "wb")) {
-      const uint8_t header[18] = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, uint8_t(c.width), uint8_t(c.width >> 8),
-                                  uint8_t(c.height), uint8_t(c.height >> 8), 24, 0x20};
-      std::fwrite(header, 1, sizeof(header), f);
-      std::fwrite(pixels.data(), 1, pixels.size(), f);
-      std::fclose(f);
-    }
+    WriteTga(folder / name, data[which], c.row_texels, c.width, c.height, rgba);  // port 2062
   }
   // The masked passes against the full-screen ones: red, green and blue (the target keeps its alpha).
   uint64_t differ = 0, changed = 0;
@@ -650,7 +702,7 @@ void WriteCompare(uint64_t frame) {
 }  // namespace
 
 bool SmaaAfterPs(uint64_t ps_hash) {
-  return banjo::renut_gpu::SmaaOn() && !g_smaa.failed && (CompositePs(ps_hash) || SmaaOnlyCompositePs(ps_hash));
+  return (banjo::renut_gpu::SmaaOn() || banjo::renut_gpu::TaaSmaaElse()) && !g_smaa.failed && (CompositePs(ps_hash) || SmaaOnlyCompositePs(ps_hash));
 }
 
 namespace {
@@ -678,6 +730,100 @@ bool CompositePs(uint64_t ps_hash) {
   return false;
 }
 
+// The user (2026-12-18, Katamari): banjo_renut_composite_after_ps's pairs and the frame each earlier shader last drew in.
+namespace {
+struct CompositeAfter {
+  std::vector<banjo::renut_gpu::CompositeAfterPair> pairs;
+  std::vector<uint64_t> seen;
+};
+CompositeAfter &CompositeAfterState() {
+  static CompositeAfter c = [] {
+    CompositeAfter x;
+    size_t bad = 0;
+    x.pairs = banjo::renut_gpu::ParseCompositeAfterPairs(banjo::renut_gpu::CompositeAfterPsList(), &bad);
+    x.seen.assign(x.pairs.size(), 0);
+    if (bad)
+      RGPU_WARN("[smaa] banjo_renut_composite_after_ps: {} item(s) are not COMPOSITE:EARLIER hex hashes: left out", bad);
+    if (!x.pairs.empty())
+      RGPU_INFO("[smaa] banjo_renut_composite_after_ps: {} composite(s) count only after their earlier shader", x.pairs.size());
+    return x;
+  }();
+  return c;
+}
+}  // namespace
+
+bool CompositeEarlierPs(uint64_t ps_hash) {
+  for (const auto &p : CompositeAfterState().pairs)
+    if (p.earlier == ps_hash)
+      return true;
+  return false;
+}
+
+void NoteCompositeEarlierLocked(uint64_t ps_hash) {
+  CompositeAfter &c = CompositeAfterState();
+  for (size_t i = 0; i < c.pairs.size(); ++i)
+    if (c.pairs[i].earlier == ps_hash)
+      c.seen[i] = TextureFrameLocked();
+}
+
+bool CompositeAfterOkLocked(uint64_t ps_hash) {
+  const CompositeAfter &c = CompositeAfterState();
+  return c.pairs.empty() || banjo::renut_gpu::CompositeAfterOk(c.pairs, c.seen.data(), ps_hash, TextureFrameLocked());
+}
+
+// Port 2081 (the user, 2026-12-29).
+REXCVAR_DEFINE_BOOL(renut_aa_whole_picture, false, "Renut",
+                    "With banjo_renut_composite_after_ps: SMAA and CMAA2 follow the frame's last copy, not the scene's, so what the game draws over the "
+                    "scene is smoothed too (characters in a corner, a face that talks; the HUD with them), and frames without a scene (menus). Once a "
+                    "frame as before; with an upscale, CMAA2 before it and at the last copy. FXAA, TAA and FSR 3.1 as they were. false: the scene alone")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DECLARE(bool, renut_smaa_after_last_strip);
+banjo::renut_gpu::AaTurn AaTurnLocked(uint64_t ps_hash, bool scene, const HostSurface *target) {
+  using banjo::renut_gpu::AaTurn;
+  static const bool on = REXCVAR_GET(renut_aa_whole_picture) && !REXCVAR_GET(renut_smaa_after_last_strip);
+  if (!on)
+    return AaTurn::kAsBefore;
+  bool listed = false;
+  for (const auto &p : CompositeAfterState().pairs)
+    listed |= p.composite == ps_hash;
+  if (!listed || !SmaaAfterPs(ps_hash))  // (a composite without an earlier shader is the scene's alone; or no SMAA, no CMAA2)
+    return AaTurn::kAsBefore;
+  static banjo::renut_gpu::WholePicture picture;
+  const uint32_t lost = picture.lost;
+  const AaTurn turn = picture.Take(TextureFrameLocked(), scene, UiScaleWillRunLocked(target),
+                                   // (port 2281: and a picture without the 2D is taken behind the scene, which has to be smoothed then)
+                                   banjo::renut_gpu::TaaOn() || Fsr3Chosen() || flat_frame::TakesLocked());
+  if (picture.lost != lost && lost < 8) [[unlikely]]
+    RGPU_INFO("[smaa] renut_aa_whole_picture: a frame's last copy did not come: 60 frames as without it");
+  static uint32_t said = 0;
+  if (const uint32_t bit = turn == AaTurn::kLast ? scene ? 1u : 2u : turn == AaTurn::kLastAgain ? 4u : 0u; bit & ~said) [[unlikely]] {
+    said |= bit;
+    RGPU_INFO("[smaa] renut_aa_whole_picture: smoothed at the last copy {}", bit == 1 ? "of a frame with a scene" : bit == 2 ? "of a frame without a scene" : "after the scale to the display");
+  }
+  return turn;
+}
+
+bool UiFollowPs(uint64_t ps_hash) {
+  static const std::vector<uint64_t> list = [] {
+    size_t bad = 0;
+    std::vector<uint64_t> v = banjo::renut_gpu::ParseHashList(banjo::renut_gpu::UiFollowPsList(), &bad);
+    if (bad)
+      RGPU_WARN("[renut] banjo_renut_ui_follow_ps: {} item(s) are not hex hashes: left out", bad);
+    if (!v.empty())
+      RGPU_INFO("[renut] banjo_renut_ui_follow_ps: {} final copy shader(s)", v.size());
+    return v;
+  }();
+  for (const uint64_t h : list)
+    if (h == ps_hash)
+      return true;
+  return false;
+}
+
+// Port 821 (tekken6-nx): banjo_renut_composite_min_width.
+bool CompositeTarget(const HostSurface *surface) {
+  return surface && banjo::renut_gpu::CompositeWidthOk(surface->width, banjo::renut_gpu::CompositeMinWidth());
+}
+
 bool SmaaOnlyCompositePs(uint64_t ps_hash) {
   static const std::vector<uint64_t> list = HashList(banjo::renut_gpu::SmaaAlsoAfterPsList());
   for (const uint64_t h : list)
@@ -686,7 +832,7 @@ bool SmaaOnlyCompositePs(uint64_t ps_hash) {
   return false;
 }
 
-bool SmaaRunLocked(HostSurface *surface, bool fused, uint32_t *weights_slot) {
+bool SmaaRunLocked(HostSurface *surface, bool fused, uint32_t *weights_slot, const int32_t *area) {
   VideoState &s = State();
   Smaa &m = g_smaa;
   // blur-nx (2026-11-12): RGBA16F too. Blur composites into its 1280x720 float target (the 360's 2_10_10_10_FLOAT
@@ -695,7 +841,10 @@ bool SmaaRunLocked(HostSurface *surface, bool fused, uint32_t *weights_slot) {
   if (!surface || surface->depth || !surface->texture || surface->samples != plume::RenderSampleCount::COUNT_1 ||
       (surface->format != plume::RenderFormat::R8G8B8A8_UNORM &&
        surface->format != plume::RenderFormat::B8G8R8A8_UNORM &&
-       surface->format != plume::RenderFormat::R16G16B16A16_FLOAT))
+       surface->format != plume::RenderFormat::R16G16B16A16_FLOAT &&
+       // Port 2356 (re_tasm-nx, daitama, 2026-11-30): a game that composites into a 2_10_10_10 target (10:10:10:2 here since port 75) had no
+       // SMAA at all.
+       surface->format != plume::RenderFormat::R10G10B10A2_UNORM))
     return false;
   // Once a frame: a second composite in the same frame would soften the image twice.
   const uint64_t frame = TextureFrameLocked();
@@ -716,7 +865,10 @@ bool SmaaRunLocked(HostSurface *surface, bool fused, uint32_t *weights_slot) {
   plume::RenderCommandList *cmd = s.command_list;
   const uint32_t quality = banjo::renut_gpu::SmaaQuality() >= 2 ? 1u : 0u;
   const uint32_t key = uint32_t(surface->format);
-  const bool compare = CompareWanted(s, width, height, surface->format);
+  const bool compare = !area && CompareWanted(s, width, height, surface->format);
+  // Port 1866: the edges are found further out than they are smoothed: the weights look along an edge for as far as the high preset does (16 steps
+  // of two pixels), and a pixel more.
+  constexpr int32_t kEdgesMore = 36, kWeightsMore = 2;
 
   cmd->setGraphicsPipelineLayout(s.utility_layout.get());
   cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
@@ -750,8 +902,17 @@ bool SmaaRunLocked(HostSurface *surface, bool fused, uint32_t *weights_slot) {
                                         "renut SMAA edges (no copy)");
   }
   fused = fused && weights_slot && m.edge_only_pipeline && m.edge_only_framebuffer;
-  Draw(cmd, fused ? m.edge_only_framebuffer.get() : m.edge_framebuffer.get(),
-       fused ? m.edge_only_pipeline.get() : m.edge_pipelines[key].get(), edge, 1, width, height);
+  plume::RenderPipeline *edge_pipeline = fused ? m.edge_only_pipeline.get() : m.edge_pipelines[key].get();
+  UtilityPush edge_push = edge;
+  if (m.edge_rows && REXCVAR_GET(renut_smaa_edges_short) && banjo::renut_gpu::g_ab_off_plain != 2339) {  // port 2339
+    const plume::RenderFormat formats[] = {kEdgesFormat, surface->format};
+    if (plume::RenderPipeline *p = FasterLocked(s, m.edges_short[fused ? 0u : key], m.edge_short_ps, RENUT_HOST_SHADER(smaa_edge_short_ps), "smaa_edge_short_ps",
+                                                formats, fused ? 1 : 2, DepthUse::WriteAlways, "renut SMAA edges, short")) {
+      edge_pipeline = p;
+      edge_push.translate[0] *= 2.0f, edge_push.translate[1] *= 2.0f;  // (its block has twice the size there)
+    }
+  }
+  Draw(cmd, fused ? m.edge_only_framebuffer.get() : m.edge_framebuffer.get(), edge_pipeline, edge_push, 1, width, height, -1.0f, area, kEdgesMore);
 
   // 2. Blending weights on the edge pixels (the rest stay as cleared: 0).
   gpu_profile::Mark(s, kWeightsLabel);
@@ -764,7 +925,13 @@ bool SmaaRunLocked(HostSurface *surface, bool fused, uint32_t *weights_slot) {
   weights.texture_index = m.edges.slot;
   weights.param0 = std::bit_cast<float>(m.area.slot);
   weights.param1 = std::bit_cast<float>(m.search.slot);
-  Draw(cmd, m.weights_framebuffer.get(), m.weights_pipeline[quality].get(), weights, 3, width, height, kWeightsDepth);
+  plume::RenderPipeline *weights_pipeline = m.weights_pipeline[quality].get();
+  if (REXCVAR_GET(renut_smaa_both_ends) && banjo::renut_gpu::g_ab_off_plain != 2338) {  // port 2338
+    if (plume::RenderPipeline *p = FasterLocked(s, m.weights_both[quality], m.weights_both_ps[quality], quality ? RENUT_HOST_SHADER(smaa_weights_high_both_ps) : RENUT_HOST_SHADER(smaa_weights_both_ps),
+                                                quality ? "smaa_weights_high_both_ps" : "smaa_weights_both_ps", &kWeightsFormat, 1, DepthUse::TestLess, "renut SMAA weights, both ends"))
+      weights_pipeline = p;
+  }
+  Draw(cmd, m.weights_framebuffer.get(), weights_pipeline, weights, 3, width, height, kWeightsDepth, area, kWeightsMore);
 
   if (fused) {  // pgr4-nx (2026-12-11): the blend is the upscale's
     b.Add(m.weights, plume::RenderTextureLayout::SHADER_READ);
@@ -782,7 +949,7 @@ bool SmaaRunLocked(HostSurface *surface, bool fused, uint32_t *weights_slot) {
   UtilityPush blend = base;
   blend.texture_index = m.src.slot;
   blend.param0 = std::bit_cast<float>(m.weights.slot);
-  Draw(cmd, m.target_framebuffer, m.blend_pipelines[key].get(), blend, 2, width, height, kBlendDepth);
+  Draw(cmd, m.target_framebuffer, m.blend_pipelines[key].get(), blend, 2, width, height, kBlendDepth, area);
 
   // banjo_renut_diag_smaa_compare_s: SMAA itself (its own edge detection, the full-screen weights and blending of src,
   // the image as the composite left it) into check; then src (before), the target (after) and check read back.

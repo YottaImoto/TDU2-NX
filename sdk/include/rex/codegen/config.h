@@ -184,10 +184,15 @@ struct RecompilerConfig {
   // select for the signed overflow case, without a branch. Same results on every platform. A divisor the compiler
   // knows keeps the C expression (it turns that into a multiplication).
   bool divInline = false;
+  // tekken6-nx: jump_table_reject_earlier_target. A detected table whose entries, after a run of targets inside the
+  // function, reach an address before the function's start is rejected as a whole (the bctr dispatches through CTR).
+  // Off (the base's rule): the run before that entry is kept as the table, and the later selectors fall into the
+  // default trap. Tekken 6's tables that end in an earlier function need it on.
+  bool jumpTableRejectEarlierTarget = false;
   // futari-nx (2026-10-26; port 55, from feedingfrenzy2-nx's SDK): VMX float results as the Xbox 360 gives them,
   // where the code generator wrote x86's (simde emulates x86 on AArch64 too, so the PC and the Switch builds agreed
   // with each other and not with the 360). Each its own key, so one can be put back. The helpers are in
-  // rex/ppc/intrinsics.h. All off: the generated code is what it was.
+  // rex/ppc/intrinsics.h. All off but vmx_expte_range (on since port 2243, 2026-12-30): the generated code is what it was.
   //   vmx_exact_minmax       vmaxfp / vminfp: a NaN operand gives that NaN quieted (vA's first), max(+0, -0) = +0
   //                          and min(+0, -0) = -0. x86's maxps / minps return the second operand for a NaN or two
   //                          zeros. AArch64: FMAX / FMIN, one instruction.
@@ -200,7 +205,7 @@ struct RecompilerConfig {
   //                          (rexglue-sdk PR #492).
   bool vmxExactMinMax = false;
   bool vmxFusedMadd = false;
-  bool vmxExpteRange = false;
+  bool vmxExpteRange = true;  // port 2243
   bool vmxCmpbNan = false;
   bool vmxDotOverflowQnan = false;
   // renut-ultimate (2026-11-16, port 144; tw2de_nx's fixes, found with Xenia's hardware-recorded instruction tests).
@@ -277,6 +282,9 @@ struct RecompilerConfig {
   /// everywhere (banjo-nx: VMX128 constants in v64-v77), or as implicit arguments a caller sets for a callee
   /// (banjo-nx: v92). A save/restore helper whose range covers one of them is called, not elided.
   uint32_t nonVolatileKeepR = 0;     ///< bit i: ri
+  /// Port 1047 (Street12-NX F9, sims3-nx F5, 2026-12-26; on, exact): a share_registers function that saves its registers itself (it
+  /// starts with a call of a __save* helper) calls its save and restore helpers. share_registers_own_saves = false: elided, as before.
+  bool shareRegistersOwnSaves = true;
   uint32_t nonVolatileKeepF = 0;     ///< bit i: fi
   uint64_t nonVolatileKeepV[2] = {};  ///< bit i of [i / 64]: vi
   bool nonVolatileKept(char kind, size_t index) const {
@@ -315,6 +323,9 @@ struct RecompilerConfig {
   std::unordered_map<uint32_t, MidAsmHook> midAsmHooks;
   uint32_t longJmpAddress = 0;
   uint32_t setJmpAddress = 0;
+  /// Port 2235 (fh2-recompiled, 2026-12-30): a pair the two addresses above do not name is looked for by its shape
+  /// (codegen/jump_pair_shape.h). false: only what the config names, as before.
+  bool jumpPairByShape = true;
 
   // === rexcrt: CRT function address overrides ===
   // Maps function name -> guest address (e.g. "CreateFileA" -> 0x8248B780)

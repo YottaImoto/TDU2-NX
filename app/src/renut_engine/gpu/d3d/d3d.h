@@ -12,6 +12,9 @@
 
 #include <rex/types.h>
 
+#include "renut_engine/gpu/d3d/early_xdk_rule.h"  // port 1107
+#include "renut_engine/gpu/d3d/late_xdk_rule.h"   // port 1273
+
 namespace renut::gpu::d3d {
 
 // ---------------------------------------------------------------------------
@@ -260,6 +263,28 @@ static_assert(offsetof(Device, m_ValuesPacket) == 0x28CC);
 static_assert(offsetof(Device, m_ProgramPacket) == 0x2920);
 static_assert(offsetof(Device, m_ControlPacket) == 0x2934);
 static_assert(offsetof(Device, m_TessellatorPacket) == 0x2964);
+
+// Port 1107 (burnout-nx, 2026-12-26): an early XDK (2.0.2417; early_xdk_rule.h, docs/xdk-notes.md). A port of such a game
+// changes these; with the base's values nothing below or in the hooks differs from before.
+inline constexpr bool kEarlyIndexFormats = false;  // CreateIndexBuffer's 0 / 1 are 16 / 32-bit indices
+inline constexpr bool kEarlyTextureTypes = false;  // 4 volume, 5 cube, 8 array
+// Port 1273 (MPayne3-nx, 2026-12-26): true for a game of XDK 2.0.21076 (late_xdk_rule.h, docs/xdk-notes.md): its Destroy
+// frees resource types 10, 11 and 12 too. No other XDK between was looked at: read the port's own Destroy first.
+inline constexpr bool kLateDestroyTypes = false;
+// The words the game's inlined constant setters mark: 2 and 3 there. The renderer's own setters stay with 0 and 1, and
+// its state tags then stay out of the device (Device::Dirty), or a capture would take them for constant groups.
+inline constexpr u32 kInlineVertexTagWord = 0, kInlinePixelTagWord = 1;
+static_assert(early::ConstantTagWordsOk(kInlineVertexTagWord, kInlinePixelTagWord));
+inline constexpr bool kInlineConstantTags = kInlineVertexTagWord != 0;
+// A device's dirty float-constant groups (bit 63 - group).
+[[gnu::always_inline]] inline u64 PendingVertexGroups(const Device *device) {
+  const u64 own = device->m_Pending[0];
+  return kInlineConstantTags ? own | u64(device->m_Pending[kInlineVertexTagWord]) : own;
+}
+[[gnu::always_inline]] inline u64 PendingPixelGroups(const Device *device) {
+  const u64 own = device->m_Pending[1];
+  return kInlineConstantTags ? own | u64(device->m_Pending[kInlinePixelTagWord]) : own;
+}
 static_assert(offsetof(Device, m_MiscPacket) == 0x29B8);
 static_assert(offsetof(Device, m_PointPacket) == 0x2A50);
 static_assert(offsetof(Device, m_MaxAnisotropy) == 0x2A70);
@@ -282,9 +307,37 @@ constexpr u32 kDeviceOffsetStreamStrides = 0x31A0;      // tdu2-nx (sub_883A76E8
 constexpr u32 kDeviceOffsetTextures = 0x31B0;           // tdu2-nx (sub_883938C8)
 constexpr u32 kDeviceOffsetPixelShader = 0x3244;        // tdu2-nx (+0xB8)
 constexpr u32 kDeviceOffsetVertexShader = 0x3248;       // tdu2-nx (sub_883A76E8)
+// Port 1099 (smwos-nx, Enslaved-NX, 2026-12-26): layout values that were numbers in several files.
+// tdu2-nx (XDK 2.0.11626) offsets:
+constexpr u32 kDeviceOffsetOwnDeclaration = 0x3050;     // tdu2-nx (sub_8839C538)
+constexpr u32 kDeviceOffsetPrivateStates = 0x2EAC;      // tdu2-nx (+0xB8)
+constexpr u32 kDeviceOffsetPrivateStatesEnd = 0x2FBC;   // tdu2-nx (kHighPrecisionBlend ends at 0x2FBC)
+constexpr u32 kDeviceOffsetScissorRect = 0x3234;        // tdu2-nx (SetScissorRect's RECT, +0xB8)
+// Private words the render thread never reads: from the first 64-byte chunk past m_MiscPacket's words to the chunk that
+// holds the vertex declaration (backend/queued.cpp DeltaChunkRead, render/draw.cpp's census).
+constexpr u32 kDeviceUnreadBegin = 0x2A80, kDeviceUnreadEnd = kDeviceOffsetVertexDeclaration & ~63u;
+static_assert(kDeviceUnreadBegin % 64 == 0 && kDeviceUnreadBegin < kDeviceUnreadEnd);
+static_assert(kDeviceOffsetPrivateStates <= kDeviceOffsetVertexDeclaration &&
+              kDeviceOffsetVertexDeclaration < kDeviceOffsetPrivateStatesEnd &&
+              kDeviceOffsetPrivateStatesEnd <= kDeviceOffsetOwnDeclaration &&
+              kDeviceOffsetOwnDeclaration < kDeviceOffsetIndexBuffer);
+static_assert(kDeviceOffsetIndexBuffer < kDeviceOffsetRenderTargets &&
+              kDeviceOffsetRenderTargets + 16 == kDeviceOffsetDepthStencil &&
+              kDeviceOffsetDepthStencil + 4 == kDeviceOffsetStreamSources &&
+              kDeviceOffsetStreamSources + 16 * 4 <= kDeviceOffsetStreamStrides &&
+              kDeviceOffsetStreamStrides + 16 <= kDeviceOffsetTextures);
+static_assert(kDeviceOffsetTextures + 4 * kTextureFetchSlots <= kDeviceOffsetScissorRect &&
+              kDeviceOffsetScissorRect + 16 <= kDeviceOffsetPixelShader &&
+              kDeviceOffsetPixelShader < kDeviceOffsetVertexShader);
 // renut-ultimate (2026-11-14, port 138; blur-nx's #55): CDevice's viewport floats (x, y, width, height), which D3D
 // clamps a clear to (tdu2-nx XDK 2.0.11626: 0x3218, verified in sub_883AE8F8).
 constexpr u32 kDeviceOffsetViewport = 0x3218;
+static_assert(kDeviceOffsetViewport + 24 <= kDeviceOffsetScissorRect);  // port 1099 (with min and max z)
+// Port 2178: D3DRS_SCISSORTESTENABLE's word, which a clear reads out of the device's snapshot (render/draw.h).
+constexpr u32 kDeviceOffsetScissorTestEnable = 0x2F00;  // tdu2-nx (RS50)
+static_assert(kDeviceOffsetScissorTestEnable >= kDeviceOffsetPrivateStates && kDeviceOffsetScissorTestEnable < kDeviceOffsetPrivateStatesEnd);
+static_assert(kDeviceOffsetScissorTestEnable + 4 <= kDeviceUnreadBegin || kDeviceOffsetScissorTestEnable >= kDeviceUnreadEnd,
+              "the words the render thread never reads hold none that a clear reads");
 // In m_TessellatorPacket, which holds registers 0x2280 on: VGT_HOS_CNTL
 // (tessellation mode in bits 0-1: 0 discrete, 1 continuous, 2 adaptive) and
 // the float VGT_HOS_MAX_TESS_LEVEL / VGT_HOS_MIN_TESS_LEVEL.
@@ -301,13 +354,16 @@ constexpr u32 kDeviceOffsetCommandBuffer = 13728;  // tdu2-nx (XDK 2.0.11626: 0x
 // The leading part of the device the draw, clear and resolve paths read (up
 // to and including kDeviceOffsetPredication); a copy of it stands in for the
 // device when a recorded command buffer is replayed.
-constexpr u32 kDeviceSnapshotSize = 0x3258;  // tdu2-nx (XDK 2.0.11626: 12888 B, kLastChunkBytes=24)
+constexpr u32 kDeviceSnapshotSize = 0x3260;  // tdu2-nx (XDK 2.0.11626: 12896 B, kLastChunkBytes=32 for 16B NEON short chunk)
 static_assert(kDeviceOffsetVertexShader + 4 <= kDeviceSnapshotSize);
 static_assert(kDeviceOffsetPredication + 4 <= kDeviceSnapshotSize);
 // m_pRing the inline end of BeginVertices / BeginIndexedVertices restores.
 constexpr u32 kDeviceOffsetVerticesRingEnd = 0x3554;  // tdu2-nx (sub_883A76E8/sub_883A7B80)
 // Swap bookkeeping (D3DDevice_Swap 0x883AE250).
 constexpr u32 kDeviceOffsetSwapCount = 0x4188;  // tdu2-nx (16776, sub_883AE250)
+// Port 1106 (guest/vblank.cpp): vertical blank callback and count (tdu2-nx: SwapCount - 0x10 / - 0x0C).
+constexpr u32 kDeviceOffsetVBlankCallback = 0x4178;
+constexpr u32 kDeviceOffsetVBlankCount = 0x417C;
 constexpr u32 kDeviceOffsetFenceTag = 0x2A9C;         // current fence tag
 constexpr u32 kDeviceOffsetSwapFenceTag = 0x2AB0;     // fence tag at the last Swap
 constexpr u32 kDeviceOffsetPresentFenceTag = 0x3B30;  // tdu2-nx (15152, sub_883AE250)
@@ -339,11 +395,15 @@ struct SurfaceDesc {
 };
 static_assert(sizeof(SurfaceDesc) == 24);
 
-inline u32 SurfaceWidth(u32 size) {
-  return ((size >> 18) & 0x3FFF) + 1;
+// Port 2274 (devilmc-nx, jetstrike94, 2026-12-30): a side of 0 (its field all ones, by the - 1) counts as 1: no surface is 16384 wide or
+// 32768 high. Devil May Cry 4 clears a 256 x 1 colour table through a 4x view of 128 x 0, and that clear was refused as larger than any target.
+inline constexpr u32 SurfaceWidth(u32 size) {
+  const u32 less_one = (size >> 18) & 0x3FFF;
+  return less_one == 0x3FFF ? 1 : less_one + 1;
 }
-inline u32 SurfaceHeight(u32 size) {
-  return ((size >> 3) & 0x7FFF) + 1;
+inline constexpr u32 SurfaceHeight(u32 size) {
+  const u32 less_one = (size >> 3) & 0x7FFF;
+  return less_one == 0x7FFF ? 1 : less_one + 1;
 }
 // D3DFORMAT low 6 bits of the two depth formats (D24S8, D24FS8).
 inline bool IsDepthFormat(u32 d3d_format) {

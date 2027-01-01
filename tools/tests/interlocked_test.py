@@ -55,6 +55,11 @@ for name, text, want in (
     check(name, ops == [want], ops)
     check('    restored to the byte', il.restore(new) == text)
     check('    a second run changes nothing', il.one(il.restore(new), collections.Counter()) == new)
+for what, first in (('', '\tREX_PF_TRAIL(r11.u32, 0x82000018u, 0);\n'), (' on trial', '\tREX_PF_TRAIL(r11.u32, 0x82000018u, 1);\n')):
+    text = loop('\tr10.s64 = r10.s64 + 1;\n', 'r10').replace('\tea = ', first + '\tea = ', 1)
+    new, ops, _ = run(text)
+    check('port 1856: a trail rule%s in the loop' % what, ops == ['REX_INTERLOCKED_ADD(r10, r10, reserved, ea, 1, REX_CARD);'] and new.count(first) == 1 and
+          new.index(first) < new.index('#if defined(REX_INTERLOCKED)') and il.restore(new) == text, ops)
 check('the guard\'s reference body stays', run(loop('\tr10.s64 = r10.s64 + 1;\n', 'r10').replace('f_sub', 'void o_sub'))[1] == [])
 
 CODE = '''
@@ -101,5 +106,74 @@ with tempfile.TemporaryDirectory() as d:
             after = o[o.index('cbnz') + 1:] if 'cbnz' in o else ['none']
             check('%s: nothing made again behind the loop' % k, not set(after) & {'rev', 'add', 'sub', 'none'}, after)
         check('soon', 'prfm' in ops.get('soon', []), ops)
+    # Port 1036: the accesses around an acquire form stay on their side of it, and the run-time switch reaches these forms.
+    ORDER = """
+extern "C" uint32_t around(unsigned char* base, u32 ea) { R t, s; const u32* const guest = (const u32*)REX_RAW_ADDR(ea);
+  const u32 a = guest[2]; REX_INTERLOCKED_%s; const u32 b = guest[2]; return a + b + t.u32; }
+"""
+    def asm(order, form, *defines):
+        open(os.path.join(d, 'o.cpp'), 'w').write(CODE % order + ORDER % form)
+        r = subprocess.run([GXX, '-std=c++20', '-O2', '-Wall', '-Wextra', '-mcpu=cortex-a57', '-D__SWITCH__', *defines,
+                            '-I' + os.path.join(ROOT, 'sdk', 'include'), '-S', '-o', '-', os.path.join(d, 'o.cpp')], capture_output=True, text=True)
+        check('compiles: %s' % ' '.join([order, form, *defines]), r.returncode == 0 and not r.stderr, r.stderr[:1500])
+        text = r.stdout.split('\naround:')[-1].split('.size\taround')[0]
+        return re.findall(r'(?m)^(?:\d+:)?\t(?!\.)(\w[\w.]*)', text), text
+    for form in ('ADD(t, t, s, ea, 1, NO_CARD)', 'ADD(t, t, s, ea, -1, NO_CARD)', 'SET(t, s, ea, 5, NO_CARD)'):
+        for extra in ((), ('-DREX_INTERLOCKED_SUM_AGAIN',)):
+            o, _ = asm('__ATOMIC_ACQUIRE', form, *extra)
+            end = o.index('cbnz') if 'cbnz' in o else 0
+            check('acquire: the load behind it is made behind it', 'ldr' in o[end:] and 'ldaxr' in o and 'stxr' in o, o)
+            o, _ = asm('__ATOMIC_RELAXED', form, *extra)
+            check('relaxed: one load serves both, no switch read', o.count('ldr') == 1 and 'ldxr' in o and 'stxr' in o, o)
+            o, text = asm('__ATOMIC_RELAXED', form, '-DREX_GUEST_CAS_RUNTIME_SWITCH', *extra)
+            check('the switch: both forms, the strict one ldaxr / stlxr and the old barrier behind its key',
+                  {'ldxr', 'stxr', 'ldaxr', 'stlxr', 'dmb'} <= set(o) and 'g_rex_guest_cas_seq_cst' in text and
+                  'g_rex_atomic_legacy_barrier' in text, o)
+    # Port 2365: a game's locks without a barrier of their own (compare-and-swaps, exchanges): the pch's own text, compiled. What stands behind the
+    # taking is read behind it, what stands before the giving back is stored before it; the counts stay as they were.
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    import guest_cas
+    LOCKS = """
+#include <cstdint>
+typedef uint32_t u32;
+union R { uint64_t u64; int64_t s64; uint32_t u32; int32_t s32; };
+#define REX_RAW_ADDR(x) (base + (u32)(x))
+%s
+#include <rex/ppc/interlocked.h>
+#define NO_CARD(x) ((void)0)
+extern "C" u32 cas(unsigned char* base, u32 ea) { const u32* const guest = (const u32*)REX_RAW_ADDR(ea);
+  const u32 a = guest[2]; if (!REX_GUEST_CAS(reinterpret_cast<u32*>(REX_RAW_ADDR(ea)), 0, 1)) return 0; return a + guest[2]; }
+extern "C" u32 set(unsigned char* base, u32 ea) { R t, s; const u32* const guest = (const u32*)REX_RAW_ADDR(ea);
+  const u32 a = guest[2]; REX_INTERLOCKED_SET(t, s, ea, 1, NO_CARD); return a + guest[2] + t.u32; }
+extern "C" void give(unsigned char* base, u32 ea) { R t, s; u32* const guest = (u32*)REX_RAW_ADDR(ea); guest[2] = 1; guest[3] = 2;
+  REX_INTERLOCKED_SET(t, s, ea, 0, NO_CARD); guest[2] = 3; }
+extern "C" u32 count(unsigned char* base, u32 ea) { R t, s; REX_INTERLOCKED_ADD(t, t, s, ea, 1, NO_CARD); return t.u32; }
+"""
+    def locks(order, *defines, text=guest_cas.MACROS):
+        open(os.path.join(d, 'l.cpp'), 'w').write(LOCKS % text.replace('@ORDER@', order))
+        r = subprocess.run([GXX, '-std=c++20', '-O2', '-Wall', '-Wextra', '-Wno-attributes', '-Wno-unused-but-set-variable', '-mcpu=cortex-a57',
+                            '-D__SWITCH__', *defines, '-I' + os.path.join(ROOT, 'sdk', 'include'), '-S', '-o', '-', os.path.join(d, 'l.cpp')],
+                           capture_output=True, text=True)
+        check('compiles: the locks, %s' % ' '.join([order, *defines]), r.returncode == 0 and not r.stderr, r.stderr[:1500])
+        return {f: re.findall(r'(?m)^(?:\d+:)?\t(?!\.)(\w[\w.]*)', r.stdout.split('\n%s:' % f)[-1].split('.size\t%s' % f)[0]) for f in ('cas', 'set', 'give', 'count')}
+    def ordered(o):
+        def behind(f, last):  # a load behind the loop, and none held over it
+            return last in o[f] and 'ldr' in o[f][o[f].index(last):] and o[f].count('ldr') == 2
+        return ({'ldaxr', 'stlxr'} <= set(o['cas']) and 'ldxr' not in o['cas'] and 'dmb' not in o['cas'] and behind('cas', 'stlxr') and
+                {'ldaxr', 'stlxr'} <= set(o['set']) and 'ldxr' not in o['set'] and behind('set', 'cbnz') and
+                any(x in ('str', 'stp') for x in o['give'][:o['give'].index('stlxr')]) if 'stlxr' in o['give'] else False)
+    for order, ld in (('__ATOMIC_RELAXED', 'ldxr'), ('__ATOMIC_ACQUIRE', 'ldaxr')):
+        for extra in ((), ('-DREX_GUEST_CAS_RUNTIME_SWITCH',)):
+            o = locks(order, *extra)
+            if not extra:
+                check('port 2365: the locks take with acquire and give with release', ordered(o), o)
+                check('port 2365: the counts as before', ld in o['count'] and 'stxr' in o['count'] and 'stlxr' not in o['count'], o['count'])
+            else:
+                check('port 2365: and with the run-time switch', {'ldaxr', 'stlxr'} <= set(o['cas']) and 'ldxr' not in o['cas'] and 'ldxr' not in o['set'], o)
+    o = locks('__ATOMIC_RELAXED', '-DREX_GUEST_LOCKS_RELAXED')
+    check('port 2365: off, as before', not ordered(o) and {'ldxr', 'stxr'} <= set(o['cas']) and {'ldxr', 'stxr'} <= set(o['set']), o)
+    for what, old, new in (('the locks acquire alone', 'LOCK_ORDER __ATOMIC_ACQ_REL', 'LOCK_ORDER __ATOMIC_ACQUIRE'),
+                           ('the locks relaxed', 'false, REX_GUEST_CAS_LOCK_ORDER, REX_GUEST_CAS_LOCK_FAIL', 'false, __ATOMIC_RELAXED, __ATOMIC_RELAXED')):
+        check('planted: %s' % what, old in guest_cas.MACROS and not ordered(locks('__ATOMIC_RELAXED', text=guest_cas.MACROS.replace(old, new))), what)
 print('FAIL: ' + ', '.join(bad) if bad else 'PASS')
 sys.exit(bool(bad))

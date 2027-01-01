@@ -28,6 +28,7 @@
 #endif
 
 #include <imgui.h>
+#include <imgui_internal.h>  // port 1496: ErrorCallback
 
 namespace rex {
 namespace ui {
@@ -193,6 +194,15 @@ void ImGuiDrawer::Initialize() {
   // No mouse or keyboard: the menus are driven with the controller and the touch
   // screen (switch_imgui_input.h).
   nx::ConfigureNavigation(io);
+  // Port 1496 (host code round, 2026-12-27): ImGui's debug tools are not in this build (sdk/thirdparty/CMakeLists.txt), and
+  // with them went the tooltip that names a wrong use it has recovered from (a Begin without its End): the log has it now.
+  internal_state_->ErrorCallback = [](ImGuiContext*, void*, const char* message) {
+    static int written = 0;  // (such a fault comes back every frame)
+    if (written < 32) {
+      ++written;
+      REXLOG_ERROR("ImGui: {}", message ? message : "?");
+    }
+  };
 #endif
 
   AddFontsToAtlas();  // blur-nx (2026-11-18): also RebuildFonts's
@@ -432,8 +442,15 @@ REXCVAR_DEFINE_BOOL(ui_skip_hidden_dialogs, true, "UI",
                     "profiler overlays stay attached while hidden. The Switch's input is still read for the shortcuts' "
                     "state")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 2331 (after LP3-nx, ramonDias07, 2026-12-30): rex/ui/overlay_pace.h.
+REXCVAR_DEFINE_INT32(ui_passive_overlay_ms, 100, "UI",
+                     "While the only overlay on screen is one that just shows something (the FPS counter), it is built again after "
+                     "this many ms, two frames one after the other, and stays on screen in between: about 20 ImGui frames a "
+                     "second on the UI thread instead of 62. A menu or a message is built at every tick. 0: everything is. "
+                     "Needs ui_skip_hidden_dialogs");
 
 void ImGuiDrawer::Draw(UIDrawContext& ui_draw_context) {
+  kept_last_frame_ = false;  // port 2331
   // Drawing is initiated by the presenter (SDK mode), or by the app in detached
   // mode (config.graphics == nullptr), where there is no presenter.
   if (!immediate_drawer_) {
@@ -450,6 +467,7 @@ void ImGuiDrawer::Draw(UIDrawContext& ui_draw_context) {
       ++it;
     }
   }
+  const bool other_font = font_rebuild_;  // port 2331
   if (font_rebuild_) {
     RebuildFonts();
   }
@@ -470,19 +488,32 @@ void ImGuiDrawer::Draw(UIDrawContext& ui_draw_context) {
   // blur-nx (2026-11-18, #27): nothing to draw: no frame (the Switch's buttons read for the shortcuts' state).
   static const bool skip_hidden = REXCVAR_GET(ui_skip_hidden_dialogs);
   if (skip_hidden) {
-    bool wanted = false;
-    for (const ImGuiDialog* dialog : dialogs_)
-      wanted = wanted || dialog->WantsFrame();
+    bool wanted = false, only_show = true;
+    uint64_t shown = 0;
+    for (const ImGuiDialog* dialog : dialogs_) {
+      if (!dialog->WantsFrame()) continue;
+      wanted = true;
+      only_show = only_show && dialog->OnlyShows();
+      shown = AddShown(shown, reinterpret_cast<uintptr_t>(dialog));
+    }
+    // Port 2331: a frame of a dialog that only shows holds for a while. (With a presenter, the SDK's own, each paint wants its frame.)
+    bool keep = false;
     if (!wanted) {
+      pace_.Hidden();
+    } else {
+      const float width = float(window_->GetActualPhysicalWidth()), height = float(window_->GetActualPhysicalHeight());
+      const bool fresh = other_font || width != pace_width_ || height != pace_height_;
+      pace_width_ = width, pace_height_ = height;
+      const int64_t now_ms = int64_t(double(rex::chrono::Clock::QueryHostTickCount()) * 1000.0 / frame_time_tick_frequency_);
+      keep = !pace_.Frame(shown, only_show && !presenter_, fresh, now_ms, REXCVAR_GET(ui_passive_overlay_ms));
+      kept_last_frame_ = keep;
+    }
+    if (!wanted || keep) {
 #if REX_PLATFORM_SWITCH
       ImGui::SetCurrentContext(internal_state_);
-      const float to_logical = PhysicalToLogical(window_);
-      nx::UiEntry entry;
-      nx::ReadUiEntry(entry, float(window_->GetActualPhysicalWidth()) / 1280.0f * to_logical,
-                      float(window_->GetActualPhysicalHeight()) / 720.0f * to_logical);
-      nx::TrackShortcuts(entry.connected_gamepad ? entry.buttons : 0, state_entry);
+      nx::TrackShortcuts(nx::ReadUiButtons(), state_entry);  // port 1696
 #endif
-      last_frame_time_ticks_ = rex::chrono::Clock::QueryHostTickCount();
+      if (!keep) last_frame_time_ticks_ = rex::chrono::Clock::QueryHostTickCount();
       return;
     }
   }

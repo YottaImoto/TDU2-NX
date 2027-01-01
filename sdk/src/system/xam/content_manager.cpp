@@ -85,6 +85,12 @@ REXCVAR_DEFINE_BOOL(blur_content_atomic_rewrite, true, "Kernel",
                     "GitHub issue #9). The content_backup_root copy moves on only for a changed save with data. "
                     "Off: deleted first, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 2325 (LP3-nx, ramonDias07, 2026-12-30): rex/system/xam/save_set_aside.h.
+REXCVAR_DEFINE_BOOL(save_aside_until_written, true, "Kernel",
+                    "With blur_content_atomic_rewrite: the save set aside goes when the new one holds data. A write that fails (a full card) "
+                    "and is closed leaves an empty save; the one before it is back at the next start. false: it goes when the new one is "
+                    "closed, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // blur-nx's advice (renut-ultimate port 333): content_backup_root copies saved games only.
 REXCVAR_DEFINE_BOOL(blur_content_backup_saves_only, true, "Kernel",
                     "content_backup_root copies saved games only (content type 1), not DLC folders a game closes "
@@ -360,14 +366,14 @@ void CopyForTheUser(const std::string_view name, const std::filesystem::path& so
     return;  // unchanged since the last copy
   }
   if (std::filesystem::exists(actual, ec)) {
-    std::filesystem::remove_all(previous, ec);
+    rex::filesystem::RemoveTree(previous, ec);
     ec.clear();
     std::filesystem::rename(actual, previous, ec);
     if (ec) {
       // If renaming is not allowed, copy and delete: what matters is not losing the previous version.
       uint32_t n = 0;
       CopyFolder(actual, previous, n);
-      std::filesystem::remove_all(actual, ec);
+      rex::filesystem::RemoveTree(actual, ec);
       ec.clear();
     }
   }
@@ -426,6 +432,7 @@ ContentPackage::ContentPackage(KernelState* kernel_state, const std::string_view
       }
     }
   }
+  if (data.content_type == XContentType::kSavedGame) device->AskPlainNamesOnly();  // port 1271
   device->Initialize();
   fs->RegisterDevice(std::move(device));
   fs->RegisterSymbolicLink(root_name_ + ":", device_path_);
@@ -460,7 +467,9 @@ void ContentPackage::LoadPackageLicenseMask(const std::filesystem::path header_p
 }
 
 ContentManager::ContentManager(KernelState* kernel_state, const std::filesystem::path& root_path)
-    : kernel_state_(kernel_state), root_path_(root_path) {}
+    : kernel_state_(kernel_state),
+      root_path_(root_path),
+      set_aside_(&rex::filesystem::RemoveTree, REXCVAR_GET(save_aside_until_written)) {}
 
 ContentManager::~ContentManager() = default;
 
@@ -560,8 +569,13 @@ std::vector<XCONTENT_AGGREGATE_DATA> ContentManager::ListContent(uint32_t device
   // in the order registered (the DLC installer's), after any listed from folders. Only for the content with no user
   // (DLC is installed for xuid 0; the game also lists its profile's, which has none).
   if (content_type == XContentType::kMarketplaceContent && xuid == 0) {
-    auto global_lock = global_critical_region_.Acquire();
-    for (const auto& [name, file] : package_files_) {
+    // Port 1013: the names copied under the region, their header files read after it.
+    std::vector<std::pair<std::string, std::filesystem::path>> package_files;
+    {
+      auto global_lock = global_critical_region_.Acquire();
+      package_files = package_files_;
+    }
+    for (const auto& [name, file] : package_files) {
       if (std::any_of(result.begin(), result.end(),
                       [&name](const XCONTENT_AGGREGATE_DATA& e) { return e.file_name() == name; })) {
         continue;
@@ -872,23 +886,7 @@ X_RESULT ContentManager::CloseContent(const std::string_view root_name) {
                 rex::path_to_utf8(path), ThatHasInside(path));
   }
   // blur-nx 1.0.2 (issue #9): a save written again is closed whole: the one set aside for it goes.
-  {
-    bool was_rewriting = false;
-    {
-      auto global_lock = global_critical_region_.Acquire();
-      const auto it = std::find(rewriting_.begin(), rewriting_.end(), path);
-      if (it != rewriting_.end()) {
-        rewriting_.erase(it);
-        was_rewriting = true;
-      }
-    }
-    const std::filesystem::path aside = ResolveSetAsidePath(path);
-    std::error_code ec;
-    if (was_rewriting && std::filesystem::exists(aside, ec)) {
-      std::filesystem::remove_all(aside, ec);
-      REXSYS_INFO("[save] '{}' written again and closed: the save set aside for it is dropped", name);
-    }
-  }
+  FinishRewrite(path, name);
   // blur-nx's advice (2026-11-26; renut-ultimate port 333): the readable copy for saved games only. Since port 330
   // a close compares the folder with its last copy byte by byte (SameFolder): nothing for a save of a few KB, a whole
   // extracted DLC folder read at each of its closes (and copied at the first). Off: every closed content, as before.
@@ -899,50 +897,64 @@ X_RESULT ContentManager::CloseContent(const std::string_view root_name) {
 
 X_RESULT ContentManager::GetContentThumbnail(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data,
                                              std::vector<uint8_t>* buffer) {
-  auto global_lock = global_critical_region_.Acquire();
+  // Port 1013: file work outside the global critical region; and a thumbnail that cannot be opened or measured is
+  // "not found" (a null FILE* was read, and a failed ftell asked for a buffer of -1 bytes).
   auto package_path = ResolvePackagePath(xuid, data);
   auto thumb_path = package_path / kThumbnailFileName;
-  if (std::filesystem::exists(thumb_path)) {
-    auto file = rex::filesystem::OpenFile(thumb_path, "rb");
-    fseek(file, 0, SEEK_END);
-    size_t file_len = ftell(file);
-    fseek(file, 0, SEEK_SET);
-    buffer->resize(file_len);
-    fread(const_cast<uint8_t*>(buffer->data()), 1, buffer->size(), file);
-    fclose(file);
-    return X_ERROR_SUCCESS;
-  } else {
+  std::lock_guard<std::mutex> disk_lock(disk_mutex_);
+  std::error_code ec;
+  if (!std::filesystem::exists(thumb_path, ec)) {
     return X_ERROR_FILE_NOT_FOUND;
   }
+  auto file = rex::filesystem::OpenFile(thumb_path, "rb");
+  if (!file) {
+    return X_ERROR_FILE_NOT_FOUND;
+  }
+  constexpr long kMostBytes = 16 * 1024 * 1024;  // a thumbnail is a PNG of at most 16 KB on the console
+  fseek(file, 0, SEEK_END);
+  const long file_len = ftell(file);
+  fseek(file, 0, SEEK_SET);
+  if (file_len < 0 || file_len > kMostBytes) {
+    fclose(file);
+    return X_ERROR_FILE_NOT_FOUND;
+  }
+  buffer->resize(size_t(file_len));
+  buffer->resize(fread(buffer->data(), 1, buffer->size(), file));
+  fclose(file);
+  return X_ERROR_SUCCESS;
 }
 
 X_RESULT ContentManager::SetContentThumbnail(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data,
                                              std::vector<uint8_t> buffer) {
-  auto global_lock = global_critical_region_.Acquire();
+  // Port 1013: outside the global critical region, as GetContentThumbnail; an error is an answer, not an exception.
   auto package_path = ResolvePackagePath(xuid, data);
-  std::filesystem::create_directories(package_path);
-  if (std::filesystem::exists(package_path)) {
-    auto thumb_path = package_path / kThumbnailFileName;
-    auto file = rex::filesystem::OpenFile(thumb_path, "wb");
-    fwrite(buffer.data(), 1, buffer.size(), file);
-    fclose(file);
-    return X_ERROR_SUCCESS;
-  } else {
+  std::lock_guard<std::mutex> disk_lock(disk_mutex_);
+  std::error_code ec;
+  std::filesystem::create_directories(package_path, ec);
+  if (!std::filesystem::exists(package_path, ec)) {
     return X_ERROR_FILE_NOT_FOUND;
   }
+  auto file = rex::filesystem::OpenFile(package_path / kThumbnailFileName, "wb");
+  if (!file) {
+    return X_ERROR_ACCESS_DENIED;
+  }
+  const bool written = fwrite(buffer.data(), 1, buffer.size(), file) == buffer.size();
+  return fclose(file) == 0 && written ? X_ERROR_SUCCESS : X_ERROR_ACCESS_DENIED;
 }
 
 X_RESULT ContentManager::DeleteContent(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) {
-  auto global_lock = global_critical_region_.Acquire();
-
+  // Port 1013: the region only for the look at the open packages (IsContentOpen); a save's folder was deleted file by
+  // file with it held. An open never held it from its own check to the end, so nothing is lost.
   if (IsContentOpen(data)) {
     // TODO(Gliniak): Get real error code for this case.
     return X_ERROR_ACCESS_DENIED;
   }
 
   auto package_path = ResolvePackagePath(xuid, data);
+  if (AtomicRewriteOn()) set_aside_.Deleted(package_path);  // port 2325
+  std::lock_guard<std::mutex> disk_lock(disk_mutex_);
   std::error_code ec;
-  auto dir_removed = std::filesystem::remove_all(package_path, ec);
+  auto dir_removed = rex::filesystem::RemoveTree(package_path, ec);
   if (ec ||
       std::filesystem::status(package_path, ec).type() != std::filesystem::file_type::not_found) {
     return X_ERROR_ACCESS_DENIED;
@@ -961,16 +973,9 @@ X_RESULT ContentManager::DeleteContent(uint64_t xuid, const XCONTENT_AGGREGATE_D
 }
 
 // blur-nx 1.0.2 (2026-11-26, GitHub issue #9; see SetAsideContent in content_manager.h).
-std::filesystem::path ContentManager::ResolveSetAsidePath(const std::filesystem::path& package_path) {
-  // content_root/xuid/title/type/name -> content_root/xuid/title/Rewriting/type/name (outside the type's folder, so
-  // the game's list of saves never shows it)
-  const std::filesystem::path type_dir = package_path.parent_path();
-  return type_dir.parent_path() / "Rewriting" / type_dir.filename() / package_path.filename();
-}
-
+// Port 2325: the file work and the list of the saves being written again: rex/system/xam/save_set_aside.h.
 bool ContentManager::IsPackagePathOpen(const std::filesystem::path& package_path) {
   auto global_lock = global_critical_region_.Acquire();
-  if (std::find(rewriting_.begin(), rewriting_.end(), package_path) != rewriting_.end()) return true;
   for (const auto& [root, package] : open_packages_) {
     if (package && package->package_path() == package_path) return true;
   }
@@ -979,18 +984,17 @@ bool ContentManager::IsPackagePathOpen(const std::filesystem::path& package_path
 
 void ContentManager::PutBackInterrupted(const std::filesystem::path& package_path) {
   if (!AtomicRewriteOn()) return;  // renut-ultimate: blur_content_atomic_rewrite off, as before
-  const std::filesystem::path aside = ResolveSetAsidePath(package_path);
   std::error_code ec;
-  if (!std::filesystem::exists(aside, ec) || IsPackagePathOpen(package_path)) return;
   // The game set this save aside to write it again and never closed the new one: what is in its place is that
   // unfinished write. The save before it comes back.
-  const std::string what = ThatHasInside(package_path);
-  std::filesystem::remove_all(package_path, ec);
-  ec.clear();
-  std::filesystem::rename(aside, package_path, ec);
-  if (ec) {
+  std::string what;
+  const auto back = set_aside_.PutBack(package_path, [&] { return IsPackagePathOpen(package_path); },
+                                       [&] { what = ThatHasInside(package_path); }, ec);
+  if (back == SaveSetAside::Back::kNone) return;
+  if (back == SaveSetAside::Back::kFailed) {
     REXSYS_ERROR("[save] '{}': its last write never finished, and the save before it could NOT be put back from {} "
-                 "({})", rex::path_to_utf8(package_path.filename()), rex::path_to_utf8(aside), ec.message());
+                 "({})", rex::path_to_utf8(package_path.filename()),
+                 rex::path_to_utf8(SaveSetAside::Aside(package_path)), ec.message());
     return;
   }
   REXSYS_WARN("[save] '{}': its last write never finished (the game closed while saving; it held {}): the save "
@@ -1000,7 +1004,7 @@ void ContentManager::PutBackInterrupted(const std::filesystem::path& package_pat
 
 void ContentManager::PutBackInterruptedUnder(const std::filesystem::path& package_root) {
   if (!AtomicRewriteOn()) return;
-  const std::filesystem::path aside_root = ResolveSetAsidePath(package_root / "x").parent_path();
+  const std::filesystem::path aside_root = SaveSetAside::Aside(package_root / "x").parent_path();
   std::error_code ec;
   if (!std::filesystem::exists(aside_root, ec)) return;
   for (const auto& f : rex::filesystem::ListFiles(aside_root)) {
@@ -1011,27 +1015,39 @@ void ContentManager::PutBackInterruptedUnder(const std::filesystem::path& packag
 X_RESULT ContentManager::SetAsideContent(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) {
   if (!AtomicRewriteOn()) return DeleteContent(xuid, data);  // renut-ultimate: the key off, as before
   const std::filesystem::path path = ResolvePackagePath(xuid, data);
-  PutBackInterrupted(path);  // an older unfinished write first: the whole save it set aside is the one to keep
-  const std::filesystem::path aside = ResolveSetAsidePath(path);
+  PutBackInterrupted(path);  // (says so in the log; SetAside looks again under its lock)
   std::error_code ec;
-  if (!std::filesystem::exists(path, ec)) return X_ERROR_FILE_NOT_FOUND;
-  std::filesystem::remove_all(aside, ec);
-  ec.clear();
-  std::filesystem::create_directories(aside.parent_path(), ec);
-  ec.clear();
-  std::filesystem::rename(path, aside, ec);
-  if (ec) {
-    REXSYS_WARN("[save] '{}' could not be set aside while it is written again ({}): deleted as before",
-                data.file_name(), ec.message());
-    return DeleteContent(xuid, data);
-  }
-  {
-    auto global_lock = global_critical_region_.Acquire();
-    if (std::find(rewriting_.begin(), rewriting_.end(), path) == rewriting_.end()) rewriting_.push_back(path);
+  switch (set_aside_.SetAside(path, [&] { return IsPackagePathOpen(path); }, [] {}, ec)) {
+    case SaveSetAside::Move::kMissing:
+      return X_ERROR_FILE_NOT_FOUND;
+    case SaveSetAside::Move::kFailed:
+      REXSYS_WARN("[save] '{}' could not be set aside while it is written again ({}): deleted as before",
+                  data.file_name(), ec.message());
+      return DeleteContent(xuid, data);
+    case SaveSetAside::Move::kStillAside:
+      REXSYS_WARN("[save] '{}' is written again, and its last write left nothing: the save before that still waits in {}",
+                  data.file_name(), rex::path_to_utf8(SaveSetAside::Aside(path)));
+      return X_ERROR_SUCCESS;
+    case SaveSetAside::Move::kAside:
+      break;
   }
   REXSYS_INFO("[save] '{}' set aside while the game writes it again (in {} until it is closed)", data.file_name(),
-              rex::path_to_utf8(aside));
+              rex::path_to_utf8(SaveSetAside::Aside(path)));
   return X_ERROR_SUCCESS;
+}
+
+void ContentManager::FinishRewrite(const std::filesystem::path& path, const std::string_view name) {
+  switch (set_aside_.Closed(path)) {
+    case SaveSetAside::Close::kDropped:
+      REXSYS_INFO("[save] '{}' written again and closed: the save set aside for it is dropped", name);
+      break;
+    case SaveSetAside::Close::kKept:
+      REXSYS_ERROR("[save] '{}' was closed EMPTY after being written again (is the card full?): the save before it stays in {} and is back "
+                   "at the next start", name, rex::path_to_utf8(SaveSetAside::Aside(path)));
+      break;
+    case SaveSetAside::Close::kNone:
+      break;
+  }
 }
 
 X_RESULT ContentManager::UnmountContent(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) {
@@ -1044,7 +1060,9 @@ X_RESULT ContentManager::UnmountContent(uint64_t xuid, const XCONTENT_AGGREGATE_
     }
     package = DetachPackage(it);
   }
+  const std::filesystem::path path = package->package_path();
   delete package;
+  FinishRewrite(path, data.file_name());  // port 2325: a save unmounted is written, as one closed
   return X_ERROR_SUCCESS;
 }
 
@@ -1063,13 +1081,14 @@ X_RESULT ContentManager::UnmountAndDeleteContent(uint64_t xuid,
 
   // Delete phase: remove package directory and .header file
   auto package_path = ResolvePackagePath(xuid, data);
+  if (AtomicRewriteOn()) set_aside_.Deleted(package_path);  // port 2325
 
   uint64_t used_xuid = (data.xuid != uint64_t(-1) && data.xuid != 0) ? uint64_t(data.xuid) : xuid;
   auto header_path =
       ResolvePackageHeaderPath(data.file_name(), used_xuid, data.title_id, data.content_type);
 
   std::error_code ec;
-  auto dir_removed = std::filesystem::remove_all(package_path, ec);
+  auto dir_removed = rex::filesystem::RemoveTree(package_path, ec);
   if (ec ||
       std::filesystem::status(package_path, ec).type() != std::filesystem::file_type::not_found) {
     return X_ERROR_ACCESS_DENIED;
@@ -1086,7 +1105,7 @@ X_RESULT ContentManager::UnmountAndDeleteContent(uint64_t xuid,
 
 std::filesystem::path ContentManager::ResolveGameUserContentPath() {
   auto title_id = fmt::format("{:08X}", kernel_state_->title_id());
-  auto user_name = rex::to_path(kernel_state_->user_profile()->name());
+  auto user_name = rex::to_path(kernel_state_->user_profile()->storage_name());  // port 1033
 
   // Per-game per-profile data location:
   // content_root/title_id/profile/user_name
@@ -1130,12 +1149,14 @@ ContentPackage* ContentManager::DetachPackage(
 }
 
 bool ContentManager::IsContentOpen(const XCONTENT_AGGREGATE_DATA& data) const {
+  auto global_lock = rex::thread::global_critical_region::AcquireDirect();  // port 1013: the callers hold none
   return std::any_of(open_packages_.cbegin(), open_packages_.cend(), [&data](const auto& content) {
     return data == content.second->GetPackageContentData();
   });
 }
 
 std::filesystem::path ContentManager::GetOpenPackagePath(const std::string_view root_name) const {
+  auto global_lock = rex::thread::global_critical_region::AcquireDirect();  // port 1013: the map changes on other threads
   auto it = open_packages_.find(string::string_key_case(root_name));
   if (it == open_packages_.end()) {
     return {};

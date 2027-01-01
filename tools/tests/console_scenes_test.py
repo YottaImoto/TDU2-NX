@@ -37,6 +37,15 @@ def main():
         pct = [float(x.rstrip('%')) for row in rows[1:] for x in row if x.endswith('%')]
         assert abs(a - 3 * 47 * 0.8) < 2.0, rows[0]
         assert abs(pct[0]) < 0.8 and abs(pct[3] + 5) < 0.8, r.stdout
+        # port 2109: a log that says the draws were not a player's: read and named; so are the shaders a run compiled
+        fast = '[1] [renut] fast draws (banjo_renut_fast_draw): 5 fast, 0 full (100.0 % fast);'
+        open(os.path.join(runs[1], 'renut_001.log'), 'w').write((fast + ' steady\n') * 9 + '[1] deko3d: 9 draws; uam 207 compiles (avg 437 ms, 0 failed)\n')
+        r = subprocess.run([sys.executable, TOOL] + runs, capture_output=True, text=True)
+        assert r.returncode == 0 and 'compiled 207 shaders' in r.stdout, r.stdout + r.stderr
+        open(os.path.join(runs[1], 'renut_001.log'), 'w').write((fast + ' (switches not as usual: every draw asks each of them, port 1601)\n') * 9)
+        r = subprocess.run([sys.executable, TOOL] + runs, capture_output=True, text=True)
+        assert r.returncode == 0 and '9 of 9 reports' in r.stdout, r.stdout + r.stderr
+        os.remove(os.path.join(runs[1], 'renut_001.log'))
         short = write('d', log(0, 1.0, scenes=2, cut=True))
         r = subprocess.run([sys.executable, TOOL, short], capture_output=True, text=True)
         assert r.returncode and 'holds 2 whole scenes' in r.stderr, (r.stdout, r.stderr)

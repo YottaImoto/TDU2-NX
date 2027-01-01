@@ -6,8 +6,10 @@
 # app\out\<-Build> copied to its SD at each run (katamari-nx's folder and NRO are left alone).
 param([int]$Seconds = 240, [string]$Name = "emu", [string]$Toml = "", [double]$MinCommitGB = 12, [string]$Build = "switch")
 $root = Split-Path -Parent $PSScriptRoot
-$ryu = "D:\New folder\Ryubing-src\ryubing\build\Ryujinx.exe"
-$data = "D:\New folder\ryu-data\renut-ultimate"
+# Port 1158 (Street12-NX, 2026-12-26): another PC's emulator, data folder and .NET from RENUT_RYU_EXE, RENUT_RYU_DATA and
+# RENUT_DOTNET_ROOT.
+$ryu = if ($env:RENUT_RYU_EXE) { $env:RENUT_RYU_EXE } else { "D:\New folder\Ryubing-src\ryubing\build\Ryujinx.exe" }
+$data = if ($env:RENUT_RYU_DATA) { $env:RENUT_RYU_DATA } else { "D:\New folder\ryu-data\renut-ultimate" }
 # Ryujinx starts an NRO without argv: the app then takes REX_SWITCH_FALLBACK_EXE (app/CMakeLists.txt) as its own path.
 $sd = Join-Path $data "sdcard\switch\katamari-nx"
 $nro = Join-Path $sd "katamari-nx.nro"
@@ -22,7 +24,14 @@ Copy-Item $built $nro -Force
 # ilomilo-nx (2026-11-25; renut-ultimate port 291): the SD's own toml is put back after the run.
 $sdToml = Join-Path $sd "katamari.toml"
 $savedToml = Join-Path $root "out\emu_sd_toml_saved.toml"
-if ($Toml) { if (Test-Path $sdToml) { Copy-Item $sdToml $savedToml -Force } else { Remove-Item $savedToml -ErrorAction SilentlyContinue }; Copy-Item $Toml $sdToml -Force }
+# Port 983 (tools/emu_toml_check.py): a test toml with keys inside an [input_pN] table (after its header, so not read) is
+# refused before the SD's toml changes; renut_prefetch_selftest = false goes above its first table unless it sets the key.
+$checkedToml = Join-Path $root "out\emu_toml_checked.toml"
+if ($Toml) {
+    python (Join-Path $PSScriptRoot "emu_toml_check.py") $Toml $checkedToml
+    if ($LASTEXITCODE -ne 0) { Write-Output "the test toml was refused (above): not starting"; exit 5 }
+}
+if ($Toml) { if (Test-Path $sdToml) { Copy-Item $sdToml $savedToml -Force } else { Remove-Item $savedToml -ErrorAction SilentlyContinue }; Copy-Item $checkedToml $sdToml -Force }
 # renut-ultimate (2026-11-11, port 78; sasrt-nx's idea 27): an NRO without the copies' guard forms (the everyday and
 # release builds) calls every native copy directly whatever the toml's guard keys say: say so before the run.
 $cache = Join-Path $root "app\out\$Build\CMakeCache.txt"
@@ -54,7 +63,7 @@ if (Test-Path $logs) { Remove-Item -Recurse -Force $logs }
 $swRoot = Split-Path -Parent $sd
 $rexLogs = @("banjo_profiler.log", "rex_profile.log", "rex_stderr.log", "rex_crash.log", "stall_dump")
 foreach ($f in $rexLogs) { $p0 = Join-Path $swRoot $f; if (Test-Path $p0) { Remove-Item -Force $p0 } }
-$env:DOTNET_ROOT = "D:\New folder\dotnet10"
+$env:DOTNET_ROOT = if ($env:RENUT_DOTNET_ROOT) { $env:RENUT_DOTNET_ROOT } else { "D:\New folder\dotnet10" }
 # katamari-nx (2026-10-31): the run's own start time ($p.StartTime filtered nothing: every run copied every capture
 # the SD had ever kept, ~800 MB a run, 19 GB in out/emu_runs).
 $started = Get-Date
@@ -66,6 +75,16 @@ while ((Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep -Seconds 3
 if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force; Write-Output "stopped pid $($p.Id) after $Seconds s" }
 else { Write-Output "Ryujinx exited by itself (code $($p.ExitCode))" }
 Start-Sleep -Seconds 2
+# Port 2253 (after sonic-free-riders-nx, boraeskicioglu, 2026-12-30): the shader instructions this emulator skipped. Ryujinx as it is
+# released has no PRMT and only logs so: wrong colours and missing characters there, right on the console. A port bisected
+# that to banjo_deko3d_uam_prmt and shipped it off.
+$skipped = Select-String -Path (Join-Path $out "ryujinx_stdout.txt") -Pattern 'Shader instruction (\w+) is not implemented' -ErrorAction SilentlyContinue |
+    ForEach-Object { $_.Matches[0].Groups[1].Value } | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }
+if ($skipped) { Write-Output "note: this emulator skipped shader instructions it does not know: $($skipped -join ', ')" }
+if ($skipped -match '^Prmt') {
+    Write-Output ("note: without PRMT the picture is wrong HERE only: banjo_deko3d_uam_prmt = false in the emulator's test toml, " +
+                  "never in the port's own (docs/building.md, Ryujinx)")
+}
 if (Test-Path $logs) { Copy-Item -Recurse $logs (Join-Path $out "logs") -Force }
 foreach ($f in $rexLogs) { $p0 = Join-Path $swRoot $f; if (Test-Path $p0) { Copy-Item $p0 (Join-Path $out $f) -Force } }
 if ($Toml) { if (Test-Path $savedToml) { Copy-Item $savedToml $sdToml -Force; Remove-Item $savedToml } else { Remove-Item $sdToml -ErrorAction SilentlyContinue }; Write-Output "the SD's toml put back" }

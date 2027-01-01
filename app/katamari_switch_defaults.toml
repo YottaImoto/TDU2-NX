@@ -166,7 +166,7 @@ banjo_deko3d_depth_handover = true
 banjo_deko3d_depth24 = true
 banjo_deko3d_push_constants = true
 banjo_deko3d_ring_cleaner = true
-banjo_deko3d_kick_submit = false
+banjo_deko3d_kick_submit = true
 banjo_late_input = true
 banjo_deko3d_latency_trim = false
 banjo_display_sync = true
@@ -202,7 +202,7 @@ banjo_renut_diag_resolve_trace = false
 banjo_renut_diag_gpu_shaders = false
 target_refreshRate = -1
 banjo_renut_dynamic_resolution = false
-banjo_renut_dynamic_resolution_handheld = true
+banjo_renut_dynamic_resolution_handheld = false
 banjo_renut_dynamic_handheld_low = 540
 banjo_renut_dynamic_handheld_high = 720
 banjo_renut_dynamic_docked_low = 720
@@ -237,14 +237,19 @@ banjo_renut_anisotropy_cap = 4
 audio_xma_kick_wake_idle_only = true
 audio_xma_in_worker = 3
 banjo_xma_frame_cache_mb = 96
-# tdu2-nx: prevent CapturePool malloc/free thrash on 5,400-6,200 draws/frame, keep Begin*Vertices on delta chain, and check only shader-read streams in WholeGeometryTry.
+# tdu2-nx v1.1.0: d3cc119d render/draw-thread fast paths (verified -54% total CPU / -31% render thread on Switch!):
+# keep banjo_renut_deferred_chain = false (unlocks QueuePlainDraw + renut_draw_stream + renut_image_stream),
+# deadpool_whole_sparse_streams = false (unlocks kMsQuick + tt_range_objects + BindMeshStreams + A/B 1155;
+# renut_read_streams_only already prunes unread vertex streams), and renut_state_objects = 2 (active with dedicated render thread).
 renut_capture_pool_count = 16384
 ssasr_capture_pool_mb = 128
-banjo_renut_deferred_chain = true
-deadpool_whole_sparse_streams = true
-# tdu2-nx: eliminate 10ms Horizon 0x3B time-slice stalls on frame critical path and keep guest threads off Core 1 (renut render).
-switch_thread_priorities = "Main XThread=0x34,RenderThread=0x35,edRender::FillO=0x36,PhysThread=0x37,ShadowThread=0x38,@889AB4A0=0x3A"
-switch_thread_cores = "Main XThread=0xD@0,RenderThread=0xD@2,edRender::FillO=0xD@2,ShadowThread=0xD@2,PhysThread=0xD@3,@889AB4A0=0xD@3"
+banjo_renut_deferred_chain = false
+deadpool_whole_sparse_streams = false
+renut_state_objects = 2
+# tdu2-nx: eliminate 10ms Horizon 0x3B time-slice stalls on frame critical path and balance Core 2 vs Core 3
+# (moving @889BFD10 audio thread off Core 3 relieves PhysThread/renut stage contention; Mandatory 04 VA).
+switch_thread_priorities = "Main XThread=0x34,RenderThread=0x35,edRender::FillO=0x36,PhysThread=0x37,ShadowThread=0x38,@889BFD10=0x3A"
+switch_thread_cores = "Main XThread=0xD@0,RenderThread=0xD@2,edRender::FillO=0xD@2,ShadowThread=0xD@2,@889BFD10=0xD@2,PhysThread=0xD@3"
 # tdu2-nx v1.0.0: Switch layout, kernel/pacing/memory/IO tuning, and internal TDU2 graphics optimizations.
 frame_cap = "30"
 user_language = 1
@@ -283,8 +288,30 @@ tdu2_z_far_scale = 0.80
 tdu2_motion_vector = 0
 tdu2_shadow_med_every = 1
 tdu2_shadow_far_every = 1
-tdu2_envmap_every = 3
+tdu2_envmap_every = 1
 tdu2_ocean_every = 2
 tdu2_reflect_2d_every = 2
 tdu2_reflect_layer2 = 0
 tdu2_min_screen_size = 0.0065
+# tdu2-nx v1.1 (Anthème's fixes + renut d3cc119d):
+# TDU2's Main XThread (sub_88D5E088) calls NetDll_select with empty fd_sets and retries infinitely on -1/WSAEINVAL;
+# keep net_select_empty_invalid = false so Port 2440's SelectOnlySleeps returns 0 cleanly.
+net_select_empty_invalid = false
+# TDU2's guest RenderThread hits 92%+ of one core in direct mode at stock clocks; dedicated render thread on Core 1 gives +4 FPS.
+renut_direct = false
+# Enable SMAA/FXAA/CMAA2/TAA/FSR 3.1 after TDU2's colour correction (before HUD), enable menu resolution scaling,
+# disable Blur's sample-grid resolve (fixes loading-screen "barcode" smear), and keep 16 audio frames queued.
+asura_renut_scale_without_composite_list = true
+banjo_renut_smaa_after_ps = ""
+banjo_renut_smaa_also_after_ps = "01D149A102E860F6,E57BCDC37D37E622"
+vivapinata_resolve_from_sibling = true
+vivapinata_depth_resolve_skip_unread = true
+blur_renut_sample_grid_resolve = false
+audio_switch_frames_in_queue = 16
+renut_vsync = true
+tdu2_screen_zoom = 1.0
+tdu2_screen_zoom_x = 0.0
+tdu2_screen_zoom_y = 0.0
+tdu2_zoom_skip_border = true
+tdu2_zoom_shadow_fix = true
+tdu2_zoom_own_shaders = false

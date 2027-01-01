@@ -19,6 +19,7 @@
 #include <vector>
 
 #include <rex/assert.h>
+#include <rex/cold_sort.h>  // port 1499
 #include <rex/kernel/xboxkrnl/private.h>
 #include <rex/logging.h>
 #include <rex/math.h>
@@ -31,6 +32,9 @@
 #include <rex/system/xtypes.h>
 
 #include <rex/cvar.h>
+#include <rex/latched_switch.h>  // port 1178
+
+#include "memory_answer_rule.h"  // port 2314
 
 // Port 543 (wwe2k14-nx v1.0.1, its 0906b13f physical_alloc_widen_fallback; hardened): off, not exact.
 // Port 580 (upstream ReXGlue SDK v0.13.0's memory fixes 1d5997b and d027cc8, github.com/rexglue/rexglue-sdk, BSD-3-Clause;
@@ -41,6 +45,12 @@ REXCVAR_DEFINE_BOOL(memory_query_exact, true, "Kernel",
                     "an address in no heap); NtProtectVirtualMemory returns the old protection as the console's page "
                     "flags, not the host's. false: as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 2314 (TD-nx, ramonDias07, 2026-12-30): memory_answer_rule.h.
+REXCVAR_DEFINE_INT32(memory_query_headroom_mb, 0, "Kernel",
+                     "MB of guest physical memory that MmQueryStatistics leaves out of the free pages it reports, for a game that "
+                     "makes its pools as large as that number: Renut's own guest blocks (the device, the vertex scratch, the ring) "
+                     "are made later and found nothing left (The Darkness: 4 to 32). 0: all free pages, as the console")
+    .range(0, 512);
 REXCVAR_DEFINE_BOOL(memory_alloc_granularity_exact, true, "Kernel",
                     "Port 580 (upstream v0.13.0 d027cc8): NtAllocateVirtualMemory with no base address rounds the size "
                     "to pages and places the region on a 64 KB boundary, as the console does; the base rounded the size "
@@ -175,7 +185,9 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
   // Use 64KB allocation granularity when no base address is specified,
   // matching Xbox 360 behavior. With a base address, use the heap's page size.
   // Port 580 (memory_alloc_granularity_exact): the size in pages, a region placed without a base on a 64 KB boundary.
-  static const bool granularity_exact = REXCVAR_GET(memory_alloc_granularity_exact);
+  static std::atomic<int8_t> granularity_exact_slot{0};  // port 1178
+  const bool granularity_exact =
+      ::rex::LatchedFlag(granularity_exact_slot, [] { return bool(REXCVAR_GET(memory_alloc_granularity_exact)); });
   adjusted_size = rex::round_up(adjusted_size, (adjusted_base || granularity_exact) ? page_size : 64 * 1024);
 
   // Allocate.
@@ -249,7 +261,13 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
                       memory::kMemoryProtectRead | memory::kMemoryProtectWrite);
       }
       if (!was_commited) {
-        REX_KERNEL_MEMORY()->Zero(address, adjusted_size);
+        // Port 993 (Transformers3DOTM-NX's finding): a commit backed at its first touch (switch_lazy_commit_min_mb, off)
+        // is not touched here from end to end, which would back all of it: what has memory is cleared, the rest comes
+        // zero-filled.
+#if REX_PLATFORM_SWITCH
+        if (!rex::memory::ZeroLazyCommit(REX_KERNEL_MEMORY()->TranslateVirtual(address), adjusted_size))
+#endif
+          REX_KERNEL_MEMORY()->Zero(address, adjusted_size);
       }
       if (!(protect & memory::kMemoryProtectWrite)) {
         heap->Protect(address, adjusted_size, protect);
@@ -283,7 +301,7 @@ u32 NtProtectVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_siz
   }
 
   auto heap = REX_KERNEL_MEMORY()->LookupHeap(*base_addr_ptr);
-  if (heap->heap_type() != memory::HeapType::kGuestVirtual) {
+  if (!heap || heap->heap_type() != memory::HeapType::kGuestVirtual) {  // (port 2440: no heap has 0x7F000000 to 0x7FFFFFFF)
     return X_STATUS_INVALID_PARAMETER;
   }
   // Adjust the base downwards to the nearest page boundary.
@@ -306,7 +324,9 @@ u32 NtProtectVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_siz
   *region_size_ptr = adjusted_size;
 
   if (old_protect) {
-    static const bool query_exact = REXCVAR_GET(memory_query_exact);  // port 580: the console's page flags
+    // port 580: the console's page flags
+    static std::atomic<int8_t> query_exact_slot{0};  // port 1178
+    const bool query_exact = ::rex::LatchedFlag(query_exact_slot, [] { return bool(REXCVAR_GET(memory_query_exact)); });
     *old_protect = query_exact ? ToXdkProtectFlags(tmp_old_protect) : tmp_old_protect;
   }
 
@@ -336,7 +356,7 @@ u32 NtFreeVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_size_p
   }
 
   auto heap = REX_KERNEL_MEMORY()->LookupHeap(base_addr_value);
-  if (heap->heap_type() != memory::HeapType::kGuestVirtual) {
+  if (!heap || heap->heap_type() != memory::HeapType::kGuestVirtual) {
     return X_STATUS_INVALID_PARAMETER;
   }
   bool result = false;
@@ -388,7 +408,8 @@ u32 NtQueryVirtualMemory_entry(u32 base_address,
   }
 
   // Port 580 (memory_query_exact): the page holding the queried address.
-  static const bool query_exact = REXCVAR_GET(memory_query_exact);
+  static std::atomic<int8_t> query_exact_slot{0};  // port 1178
+  const bool query_exact = ::rex::LatchedFlag(query_exact_slot, [] { return bool(REXCVAR_GET(memory_query_exact)); });
   memory_basic_information_ptr->base_address =
       query_exact ? rex::kernel_exact::PageBase(alloc_info.base_address, heap->page_size()) : alloc_info.base_address;
   memory_basic_information_ptr->allocation_base = alloc_info.allocation_base;
@@ -420,7 +441,8 @@ u32 NtQueryVirtualMemory_entry(u32 base_address,
 namespace {
 // Port 543: physical_alloc_widen_fallback, read once.
 bool PhysicalWidenOn() {
-  static const bool on = REXCVAR_GET(physical_alloc_widen_fallback);
+  static std::atomic<int8_t> on_slot{0};  // port 1178
+  const bool on = ::rex::LatchedFlag(on_slot, [] { return bool(REXCVAR_GET(physical_alloc_widen_fallback)); });
   return on;
 }
 
@@ -467,7 +489,7 @@ void LogPhysicalHeapState(memory::BaseHeap* phys, uint32_t phys_low, uint32_t ph
     }
     addr = end;
   }
-  std::sort(live.begin(), live.end(), [](const Run& a, const Run& b) { return a.size > b.size; });
+  rex::ColdSort(live.begin(), live.end(), [](const Run& a, const Run& b) { return a.size > b.size; });
   REXKRNL_ERROR(
       "[physheap] first failed physical allocation: {:#x} bytes, alignment {:#x}, window {:08X}-{:08X}, guest "
       "lr {:08X}; window: {} KB free, largest free run {} KB; whole heap: {} KB free in {} runs, largest {} KB, "
@@ -605,7 +627,15 @@ void MmFreePhysicalMemory_entry(u32 type, u32 base_address) {
   assert_true((base_address & 0x1F) == 0);
 
   auto heap = REX_KERNEL_MEMORY()->LookupHeap(base_address);
-  heap->Release(base_address);
+  // Port 2440 (farcry3-nx, markaurel13, 2026-11-24): an address no heap holds ended in a null pointer here; one that is not an
+  // allocation was passed over without a word. The console stops on both.
+  if (!heap || !heap->Release(base_address)) {
+    static std::atomic<uint32_t> failed{0};
+    if (const uint32_t n = failed.fetch_add(1, std::memory_order_relaxed) + 1; n <= 8 || (n & (n - 1)) == 0) {
+      REXKRNL_WARN("MmFreePhysicalMemory: {:08X} (type {}) is no allocation; nothing is freed ({}. time)", uint32_t(base_address),
+                   uint32_t(type), n);
+    }
+  }
 }
 
 namespace {
@@ -625,7 +655,8 @@ u32 MmQueryAddressProtect_entry(u32 base_address) {
   }
   auto heap = REX_KERNEL_MEMORY()->LookupHeap(base_address);
   // Port 580 (memory_query_exact): no heap (the base dereferenced it) or a page not committed: 0.
-  static const bool query_exact = REXCVAR_GET(memory_query_exact);
+  static std::atomic<int8_t> query_exact_slot{0};  // port 1178
+  const bool query_exact = ::rex::LatchedFlag(query_exact_slot, [] { return bool(REXCVAR_GET(memory_query_exact)); });
   if (query_exact) {
     memory::HeapAllocationInfo info;
     if (!heap || !heap->QueryRegionInfo(base_address, &info) || !(info.state & memory::kMemoryAllocationCommit))
@@ -689,7 +720,7 @@ void MmSetAddressProtect_entry(mapped_void base_address, u32 region_size, u32 pr
 u32 MmQueryAllocationSize_entry(mapped_void base_address) {
   auto heap = REX_KERNEL_MEMORY()->LookupHeap(base_address.guest_address());
   uint32_t size;
-  if (!heap->QuerySize(base_address.guest_address(), &size)) {
+  if (!heap || !heap->QuerySize(base_address.guest_address(), &size)) {
     size = 0;
   }
 
@@ -760,7 +791,7 @@ u32 MmQueryStatistics_entry(ppc_ptr_t<X_MM_QUERY_STATISTICS_RESULT> stats_ptr) {
   assert_true(used_pages < stats_ptr->total_physical_pages);
 
   stats_ptr->title.available_pages =
-      stats_ptr->total_physical_pages - stats_ptr->kernel_pages - used_pages;
+      FreePagesTold(stats_ptr->total_physical_pages - stats_ptr->kernel_pages - used_pages, REXCVAR_GET(memory_query_headroom_mb));
   stats_ptr->title.total_virtual_memory_bytes = 0x2FFE0000;
   stats_ptr->title.reserved_virtual_memory_bytes = reserved_pages_bytes;
   stats_ptr->title.physical_pages = 0x00001000;  // TODO(gibbed): FIXME
@@ -885,7 +916,8 @@ u32 MmCreateKernelStack_entry(u32 stack_size, u32 r4) {
       ->LookupHeap(0x70000000)
       ->AllocRange(0x70000000, 0x7F000000, stack_size_aligned, stack_alignment,
                    memory::kMemoryAllocationReserve | memory::kMemoryAllocationCommit,
-                   memory::kMemoryProtectRead | memory::kMemoryProtectWrite, false, &stack_address);
+                   memory::kMemoryProtectRead | memory::kMemoryProtectWrite, memory::StacksTopDown(),
+                   &stack_address);  // port 994
   return stack_address + stack_size;
 }
 

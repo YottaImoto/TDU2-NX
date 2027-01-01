@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <thread>
 
 namespace {
 
@@ -112,7 +113,10 @@ struct Access {
   uint32_t ea, value, what;  // what: the site's number (20 bits), 1 << 20 a store, 2 << 20 the game's own prefetch, the thread << 24
 };
 constexpr uint32_t kBlock = 2048;
-constexpr size_t kTrace = size_t(36) << 20;  // accesses in a trace: 432 MB
+#ifndef RENUT_MISS_TRACE_ACCESSES
+#define RENUT_MISS_TRACE_ACCESSES (size_t(36) << 20)
+#endif
+constexpr size_t kTrace = RENUT_MISS_TRACE_ACCESSES;  // accesses in a trace: 432 MB
 std::atomic<int> g_tracing{0};               // the trace's number, 0: none
 std::atomic<uint32_t> g_thread_numbers{0};
 std::mutex g_trace_mutex;
@@ -173,10 +177,7 @@ void TraceAccess(RexMissSite& s, uint32_t ea, uint32_t kind) {
 // A trace asked for? Looked at with each report (30 s) and at every 4,096th miss in between.
 void TraceAsked() {
   if (g_tracing.load(std::memory_order_relaxed)) return;
-  std::FILE* f = std::fopen("logs/miss_trace.go", "r");
-  if (!f) return;
-  std::fclose(f);
-  std::remove("logs/miss_trace.go");
+  if (std::remove("logs/miss_trace.go") != 0) return;  // (gone by this very call: one thread starts it)
   std::lock_guard<std::mutex> lock(g_trace_mutex);
   g_trace.reserve(kTrace);
   g_tracing.store(int(++g_traces), std::memory_order_relaxed);
@@ -194,7 +195,47 @@ thread_local Totals* t_totals = nullptr;
 
 thread_local RexMissSite* rex_miss_last = nullptr;
 
-void RexMissLoaded(RexMissSite& s, uint32_t ea, uint32_t value) {
+// Port 2123 (miss_census.h): the model at rest, and the thread that looks for the files. The game's threads ask for a trace only at a miss
+// in the model, so at rest somebody else has to look.
+constinit bool rex_miss_rest = false;
+
+namespace {
+bool AnySeen() {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  return g_threads != nullptr;
+}
+
+void Rest(bool rest) {
+  if (__atomic_exchange_n(&rex_miss_rest, rest, __ATOMIC_ACQ_REL) == rest) return;
+  if (rest && AnySeen()) Write();  // what it knows by now (nothing yet: an earlier run's list stays)
+  if (std::FILE* f = std::fopen("logs/miss_state.txt", "w")) {  // for a script that waits for it
+    std::fputs(rest ? "at rest\n" : "awake\n", f);
+    std::fclose(f);
+  }
+}
+
+struct RestWatch {
+  RestWatch() {
+    const char* const v = std::getenv("RENUT_MISS_REST");
+    const bool resting = v && *v && *v != '0';  // at rest from the start, and again behind each recording
+    if (resting) Rest(true);
+    new std::thread([resting] {
+      bool kept = !resting;  // awake until told otherwise
+      for (int traces = 0;;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        if (std::remove("logs/miss_start.go") == 0) kept = true, Rest(false);
+        if (std::remove("logs/miss_rest.go") == 0) kept = false, Rest(true);
+        TraceAsked();
+        const int now = g_tracing.load(std::memory_order_acquire);
+        if (now && now != traces) traces = now, Rest(false);
+        if (!now && !kept) Rest(true);
+      }
+    });  // (kept, not detached: port 1770)
+  }
+} g_rest_watch;
+}  // namespace
+
+void RexMissLoadedModel(RexMissSite& s, uint32_t ea, uint32_t value) {
   const int32_t d = int32_t(ea - s.last_ea);
   if (d == s.step && d != 0) ++s.regular;
   if (d == s.usual) {
@@ -256,7 +297,7 @@ void RexMissLoaded(RexMissSite& s, uint32_t ea, uint32_t value) {
   t_pointers.Add(value, now, &s);
 }
 
-void RexMissHit(RexMissSite& s, uint32_t ea) {
+void RexMissHitModel(RexMissSite& s, uint32_t ea) {
   ++s.n;
   rex_miss_last = &s;
   TraceAccess(s, ea, 0);
@@ -296,10 +337,11 @@ void RexMissHit(RexMissSite& s, uint32_t ea) {
   t.Wait(a.ready, {&s, t_pointers.Find(ea, t.now)});
 }
 
-void RexMissPrefetchFar(uint32_t ea) { t_time.PrefetchFar(SharedL2(), ea); }
-void RexMissPrefetch(uint32_t ea) { t_time.Prefetch(SharedL2(), ea); }
+void RexMissPrefetchFar(uint32_t ea) { if (rex_miss_awake_()) t_time.PrefetchFar(SharedL2(), ea); }
+void RexMissPrefetch(uint32_t ea) { if (rex_miss_awake_()) t_time.Prefetch(SharedL2(), ea); }
 
 void RexMissDcbt(RexMissSite& s, uint32_t ea) {
+  if (!rex_miss_awake_()) return;
   TraceAccess(s, ea, 2);
   RexMissPrefetch(ea);
   RexMissPrefetch(ea + 64);

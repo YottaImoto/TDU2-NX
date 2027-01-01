@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """ssasr-nx (2026-11-26, the second batch of natives; the user: "can I have 10 more hand natives before testing on
 console again on the main game thread"): hand-written natives made from a function's machine copy by rewrites that are
-exact by construction (the guide's method: docs/hand-and-machine-optimising-guide.md 3.2), for the per-draw functions
+exact by construction (the guide's method of that time; since 2026-12-27 a native made from the copy's text is a
+lazy conversion and not accepted: docs/hand-and-machine-optimising-guide.md 3.0), for the per-draw functions
 of the main thread whose samples sit on costs the generated code cannot see past:
 
   raw   a 16-byte vector loaded (lvx: byte-swapped into the register) and stored again unchanged (stvx: swapped back)
@@ -63,10 +64,67 @@ def body_of(fn, report=False):
     return body, lines
 
 
+# Port 900 (ncaa14-nx, 2026-12-09; its tools/ssasr_native_gen.py): every element view of a PPCVRegister. The element
+# writes knew u8 / u32 / f32 only, so a vpkd3d128 (float16 pack: `l_v63.u16[3] = ...`) between an lvx and an stvx of the same
+# register did not end the raw copy, and the stvx stored the loaded bytes, not the packed ones (NCAA's sub_82A82A58: a
+# float's half written as 00 00 for 3C 00), and a vctsxs (`simde_mm_store_si128((simde__m128i*)l_v63.s32, ...)`) the same
+# (sub_8246B6C8: the floats stored for their integers; 46 such spans in 38 of its 4,436 bulk copies). Exact: the raw rule
+# is only taken when nothing writes the register between. SSASR_NATIVE_VEC_VIEWS=0 in the environment: the three views the
+# tool knew before.
+VEC_VIEWS_ALL = r'(?:u8|s8|u16|s16|u32|s32|u64|s64|f32|f64)'
+VEC_VIEWS_OLD = r'(?:u8|u32|f32|u16)'  # the store form's own list (the element form's was u8|u32|f32)
+VEC_VIEWS_ON = os.environ.get('SSASR_NATIVE_VEC_VIEWS', '1') != '0'
+VEC_CASTS = r'(?:\(simde__m128i\*\)|\(simde__m128d?\*\)|\(float\*\)|\(double\*\))?'
+# Port 974 (rr6-nx's sync, 2026-12-19; its commit 40e87c8b): a macro that writes the register by name. tools/stack_forward.py's
+# REX_STACK_FWD4(vd, ...) (game-code idea 274) rebuilds vd from words just stored to the frame; writes_vector() did not see
+# it, so in "lvx v0 (object) -> stvx to the frame -> words changed there -> REX_STACK_FWD4(l_v0, ...) -> stvx v0 (object)"
+# the copy stored rraw_l_v0, the bytes first loaded (RR6's sub_820E7E20: a race object's position written back unscaled,
+# the attract race's world never drawn; the PC's guard hid it, the Switch has none). Exact: the raw rule is only taken when
+# nothing writes the register between. RENUT_RAW_MACRO_WRITES=0 in the environment: as before. The rule leaves a line
+# already /*raw*/ alone: copies made with the old rule need making afresh, not only these rewrites run again.
+MACRO_WRITES = os.environ.get('RENUT_RAW_MACRO_WRITES', '1') != '0'
+
+
+# Port 2436 (F3NX, YottaImoto, 2026-12-30; its 1.0.3, Fallout 3's props flying and bodies stretching: port 900's vctsxs, found there on
+# its own): a list of the ways to write a register is only as good as the list, so the question is asked the other way round: every
+# mention that is no plain load and no element read counts as a write. The same for the scalar register of a stack word that is
+# handed on ('fwd'): its write is seen anywhere in the line, as in REX_DEAD_DEF(r3, l_r3.s64 = ...) or `x.u64 |= ...`, not only at the
+# line's start. Exact: a pair less at worst (Katamari's copies: the same text). RENUT_RAW_ANY_MENTION=0: the lists, as before
+# (SSASR_NATIVE_VEC_VIEWS=0 and RENUT_RAW_MACRO_WRITES=0 above say what the lists know: they do nothing without it).
+ANY_MENTION = os.environ.get('RENUT_RAW_ANY_MENTION', '1') != '0'
+
+
+def mentions_as_no_read(line, v):
+    """Whether V stands in the line as anything but a plain load (simde_mm_load*(V.view)) or an element that is read."""
+    name = re.escape(v)
+    if not re.search(r'\b' + name + r'\b', line):
+        return False
+    rest = re.sub(r'simde_mm_load\w*\((?:\((?:const )?(?:simde__m128[id]?|float|double) ?\*\))?' + name + r'\.\w+\)', '', line)
+    rest = re.sub(r'(?<![&\w.])(?<!\+\+)(?<!--)' + name + r'\.' + VEC_VIEWS_ALL + r'\[[^\[\]]*\](?!\s*(?:\+\+|--|(?:[-+*/%|&^]|<<|>>)?=(?!=)))', '', rest)
+    return re.search(r'\b' + name + r'\b', rest) is not None
+
+
+def writes_scalar(line, r):
+    """Whether the line can write the register R (scalar), wherever that stands in it."""
+    if not ANY_MENTION:
+        return re.match(r'^\s*' + re.escape(r) + r'\.\w+ = ', line) is not None
+    name = r'(?<![\w.])' + re.escape(r) + r'(?:\.\w+)?'
+    return re.search(name + r'\s*(?:\+\+|--|(?:[-+*/%|&^]|<<|>>)?=(?!=))|(?:\+\+|--|(?<!&)&)\s*' + name + r'(?!\w)', line) is not None
+
+
 def writes_vector(line, v):
-    return re.search(r'simde_mm_store_(?:si128|ps)\((?:\(simde__m128i\*\))?' + re.escape(v) + r'\.(?:u8|u32|f32|u16), ', line) \
-        is not None or re.search(r'\b' + re.escape(v) + r' = ', line) is not None or \
-        re.search(r'\b' + re.escape(v) + r'\.(?:u8|u32|f32)\[', line) is not None and '=' in line.split(v)[1][:20]
+    if ANY_MENTION:
+        return mentions_as_no_read(line, v)
+    if MACRO_WRITES and re.search(r'\bREX_[A-Z0-9_]+\(\s*' + re.escape(v) + r'\s*,', line):
+        return True
+    if VEC_VIEWS_ON:
+        store = r'simde_mm_store_(?:si128|ps|pd)\(' + VEC_CASTS + re.escape(v) + r'\.' + VEC_VIEWS_ALL + r', '
+        element = r'\b' + re.escape(v) + r'\.' + VEC_VIEWS_ALL + r'\['
+    else:
+        store = r'simde_mm_store_(?:si128|ps)\((?:\(simde__m128i\*\))?' + re.escape(v) + r'\.' + VEC_VIEWS_OLD + r', '
+        element = r'\b' + re.escape(v) + r'\.(?:u8|u32|f32)\['
+    return re.search(store, line) is not None or re.search(r'\b' + re.escape(v) + r' = ', line) is not None or \
+        re.search(element, line) is not None and '=' in line.split(v)[1][:20]
 
 
 SPLAT = re.compile(r'^(\s*)simde_mm_store_si128\(\(simde__m128i\*\)(\w+)\.u32, simde_mm_set1_epi32\(int\(((?:0x)?[0-9A-Fa-f]+)\)\)\);(.*)$')
@@ -144,7 +202,7 @@ def rewrite(body, opaque=False):
             if STOREISH.search(l) and not s.startswith('/*raw*/'):
                 break
             # the stored register or r1 written: stop
-            if re.match(r'^\s*(?:' + re.escape(src) + r'|' + reg_r1 + r')\.\w+ = ', l):
+            if writes_scalar(l, src) or writes_scalar(l, reg_r1):  # port 2436
                 break
     return out, counts, sorted(raws)
 

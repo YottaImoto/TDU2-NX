@@ -79,5 +79,59 @@ with tempfile.TemporaryDirectory() as t:
     os.remove(os.path.join(gen, 'renut_recomp.0.cpp'))
     check('no generated code: said, no failure of a build', run(gen, os.path.join(t, 'src'))[0] == 0)
 
+# Port 2179: the writers of a tiled frame's packets. The instructions are written from what they do: the call of KickOff, the segments' room
+# check at the device + 'seg', the word, the write pointer kept.
+def writer(seg, k, through='r3', before=('mr r31,r3', 'bl 0x82002000')):
+    return [*before, 'addi %s,r31,%d' % (through, seg), 'lwz r11,%d(%s)' % (k, through), 'lwz r10,%d(%s)' % (k + 4, through), 'addi r9,r11,4',
+            'cmplw cr6,r9,r10', 'ble cr6,0x82000664', 'bl 0x82002100', 'mr r11,r3', 'lis r10,-32000', 'addi r8,r11,4', 'stw r10,0(r11)',
+            'stw r8,%d(r31)' % (seg + k), 'blr']
+
+
+check('XDK 2.0.5632: the pointer at +8 of the block', u.segment_write(writer(13352, 8)) == 0x3430)
+check('XDK 2.0.9328: at +12', u.segment_write(writer(0x3500, 12)) == 0x350C)
+check('through another register', u.segment_write(writer(13352, 8, 'r30')) == 0x3430)
+check('a block on the stack is none', u.segment_write([c.replace('r31', 'r1') for c in writer(13352, 8)]) is None)
+check('a small object is none', u.segment_write(writer(64, 8)) is None)
+check('nothing kept in the object', u.segment_write([c for c in writer(13352, 8) if not c.startswith('stw r8')]) is None)
+check('no room check', u.segment_write([c for c in writer(13352, 8) if not c.startswith('cmplw')]) is None)
+with tempfile.TemporaryDirectory() as t:
+    gen, hooks = os.path.join(t, 'gen'), os.path.join(t, 'src', 'd3d')
+    os.makedirs(gen)
+    os.makedirs(hooks)
+
+    def calls(name, *to):
+        return 'DEFINE_REX_FUNC(%s) {\n' % name + ''.join('\t// bl 0x%s\n\t%s(ctx, base);\n' % (c[4:], c) for c in to) + '\t// blr\n}\n\n'
+
+    # (z_draw, below: a draw's own block, further to the front)
+    # EndTiling (bound) and its helper; BeginZPass, which the game calls and which calls the helper too
+    helper, end_tiling, z_pass = 'sub_82000500', 'sub_82000600', 'sub_82000700'
+    write(os.path.join(gen, 'renut_recomp.0.cpp'), text(helper, writer(13352, 8)) +
+          text(end_tiling, writer(13352, 8) + ['bl 0x' + helper[4:].lower()]) +
+          text(z_pass, writer(13352, 8) + ['b 0x' + helper[4:].lower()]) + calls('sub_82000800', end_tiling, z_pass))
+    write(os.path.join(hooks, 'draw.cpp'), 'BANJO_RENUT_HOOK_RAW(%s) {\n}\n' % end_tiling)
+    write(os.path.join(hooks, 'd3d_native.h'), 'constexpr u32 SegmentWrite = 0x3430;\n')
+    code, out = run(gen, os.path.join(t, 'src'), '--strict')
+    check('the game reaches one that is not bound: said, and that one alone', code == 1 and out.count('WARNING') == 1 and
+          z_pass + ' (called by sub_82000800)' in out and '+0x3430' in out)
+    write(os.path.join(hooks, 'draw.cpp'), 'BANJO_RENUT_HOOK_RAW(%s) {\n}\nBANJO_RENUT_HOOK(%s, D3DDevice_BeginZPass_hook);\n' % (end_tiling, z_pass))
+    code, out = run(gen, os.path.join(t, 'src'), '--strict')
+    check('all bound that the game reaches: quiet', code == 0 and 'WARNING' not in out)
+    write(os.path.join(hooks, 'd3d_native.h'), 'constexpr u32 SegmentWrite = 0x350C;\n')
+    code, out = run(gen, os.path.join(t, 'src'), '--strict')
+    check('the offset of another XDK: said, with this one\'s', code == 1 and out.count('WARNING') == 1 and 'at 0x3430' in out)
+    write(os.path.join(hooks, 'd3d_native.h'), 'constexpr u32 SegmentWrite = 0;\n')
+    check('the offset not set: said', 'at 0x3430' in run(gen, os.path.join(t, 'src'))[1])
+    write(os.path.join(hooks, 'd3d_native.h'), 'constexpr u32 SegmentWrite = 0x3430;\n')
+    z_draw = 'sub_82000900'
+    write(os.path.join(gen, 'renut_recomp.1.cpp'), text(z_draw, writer(13232, 8)) + calls('sub_82000A00', z_draw))
+    code, out = run(gen, os.path.join(t, 'src'), '--strict')
+    check('a draw that nothing is bound to: said as one, the offset still right', code == 1 and out.count('WARNING') == 1 and
+          z_draw + ' (called by sub_82000A00)' in out and 'BeginIndexedVertices' in out and 'BANJO_RENUT_HOOK(' not in out)
+    os.remove(os.path.join(gen, 'renut_recomp.1.cpp'))
+    write(os.path.join(gen, 'renut_recomp.0.cpp'), text(z_pass, writer(13352, 8)))
+    write(os.path.join(hooks, 'draw.cpp'), '')
+    write(os.path.join(hooks, 'd3d_native.h'), 'constexpr u32 SegmentWrite = 0x3430;\n')
+    check('one that only a table of the game\'s holds: said', 'no direct call' in run(gen, os.path.join(t, 'src'))[1])
+
 print('ALL OK' if not bad else 'FAILED: %d' % bad)
 sys.exit(1 if bad else 0)

@@ -7,6 +7,7 @@
 #include "rex_macros.h"
 #include "globals.h"
 #include "me/me_native_system.h"
+#include "renut_engine/gpu/d3d/particles_once.h"
 #include <rex/logging.h>
 #include <rex/graphics/flags.h>
 #include <rex/hook.h>
@@ -184,8 +185,9 @@ bool disable_screen_glow() {
 bool disable_particles_sim()   { return REXCVAR_GET(disable_particles); }
 bool disable_particles_spawn() { return REXCVAR_GET(disable_particles); }
 
-bool disable_particles_draw0() { return REXCVAR_GET(disable_particles); }
-bool disable_particles_draw1() { return REXCVAR_GET(disable_particles); }
+// banjo-nx (2026-12-30): sub_821F9DC8's loop over the tiles, before its two draws of each: drawn once over all tiles (particles_once.h).
+bool disable_particles_draw0() { return REXCVAR_GET(disable_particles) || renut::gpu::ParticlesOnce(0); }
+bool disable_particles_draw1() { return REXCVAR_GET(disable_particles) || renut::gpu::ParticlesOnce(1); }
 bool disable_particles_draw2() { return REXCVAR_GET(disable_particles); }
 bool disable_particles_draw3() { return REXCVAR_GET(disable_particles); }
 
@@ -277,6 +279,9 @@ REXCVAR_DEFINE_BOOL(single_tile, false, "Nuts&Bolts/Graphics",
                     "Experimental: with disable_msaa, draw the frame as one tile instead of predicated tiling. "
                     "Breaks the post-process EDRAM layout (bands at the top and bottom of the screen).");
 
+// Port 1245 (nfsmw-nx, StevensND): Nuts & Bolts' address, so only for its build, as its neighbours are. In another game it hooked
+// whatever function starts there (its return value changed with single_tile and disable_msaa), or stopped the link where none does.
+#if KATAMARI_BANJO_ADDRESS_HOOKS
 REX_EXTERN(__imp__sub_821F99C0);
 REX_HOOK_RAW(sub_821F99C0) {
   __imp__sub_821F99C0(ctx, base);
@@ -284,3 +289,4 @@ REX_HOOK_RAW(sub_821F99C0) {
     ctx.r3.u64 = 1;
   }
 }
+#endif  // KATAMARI_BANJO_ADDRESS_HOOKS

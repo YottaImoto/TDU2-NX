@@ -1,6 +1,4 @@
-// From pgr3-nx's app/src/cpu/hot/pgr3_hand_main.h: what it holds beyond the base's app/src/cpu/hot/banjo_hand_natives.h
-// and the folders read before it (tools of the natives library). Reference code, not built: see
-// natives/README.md.
+// From pgr3-nx's app/src/cpu/hot/pgr3_hand_main.h (30 December 2026). Reference code, not built: see natives/README.md.
 // pgr3-nx (2026-12-02): hand-written natives of the Main XThread. The rules: pgr3_hand_common.h. Included inside
 // `namespace banjo::hand` at the end of banjo_hand_natives.h; no #include lines.
 //
@@ -104,9 +102,23 @@ inline constexpr uint32_t kSign = 0x80000000u;
 // (the callees' non-volatile saves then store what the original's would), the callee is trusted to keep them (the
 // ABI's non-volatile VMX registers; the copy reloads them after each call, this keeps its own).
 // Declines: none (any input runs; a stop of the guard's logged form ends it at that store).
+//
+// pgr3-nx perf slice 6 (2026-12-29), counted under the natives guide's rules of 2026-12-27 (llvm-mca, Cortex-A57, cycles an
+// entry the cull rejects; the native's loop from the profiled build's ELF, out/prof/sw2094.elf, the copy compiled from
+// generated/hot/n_82233B40.h as a plain function with the hot units' flags): the copy 68.0 (first list) and 78.8 (second);
+// the 2026-12-02 native 35.6 and 43.6 (52 and 55 % of the copy): no rule broken, but the console still gave it 0.91 ms a
+// frame without the render thread, the Main XThread's largest game function, and its samples sat on the 14 plane vectors
+// reloaded from the stack for every entry (the guest call inside the loop kept GCC from holding them) and on the branch
+// back of every entry's test. Now the lists are scanned by FirstVisible (pgr3_hand_cull.h): four entries side by side, an
+// entry a lane, the planes in registers through a scan, one branch for four entries, planes 4 and 5 skipped for four
+// entries planes 0 to 3 rejected: 19.1 cycles an entry when that skip is taken, 25.9 (first list) and 28.1 (second) when
+// not, 28 to 38 % and 24 to 36 % of the copy. A visible entry is handled as before; its call comes before the next entry is
+// read for the decision that counts (the scan starts again after every call, the list's address read again). Checked against
+// the copy's own statements: tools/natives_check (0 differences in 18.4 million scans). In-run A/B: 3600 the copy, 3601 the
+// 2026-12-02 loop, 3602 no early skip (kAbCopy and the others below).
 namespace n_82233B40 {
 
-inline constexpr uint32_t kMatrix = 0x82545610u;  // r28: lis r11,-32172; addi r28,r11,22032
+inline constexpr uint32_t kMatrix = 0x82545610u;
 inline constexpr uint32_t kView = 0x8254550Cu;
 inline constexpr uint32_t kScale1 = 0x825455D0u;
 inline constexpr uint32_t kFlag = 0x82784854u;
@@ -196,7 +208,7 @@ struct Planes {
   float32x4_t r2 = vaddq_f32(vaddq_f32(zero, vmulq_f32(f.mc, ez)),
                              vaddq_f32(vmulq_f32(f.mb, ey), vmulq_f32(f.ma, ex)));
   if (s7) {
-    // vmsum4fp128 v0,v0,v114 (centre first): (cw*s3 + cz*s2) + (cy*s1 + cx*s0), into lane 3 against e.w
+    // vmsum4fp128 (centre first): (cw*s3 + cz*s2) + (cy*s1 + cx*s0), into lane 3 against e.w
     // (vrlimi128 v7,v0,1,1 / vrlimi128 v10,v13,1,0).
     const float32x4_t sv = vreinterpretq_f32_u32(vld1q_u32(s7));
     const float32x4_t pr = vmulq_f32(c, sv);
@@ -243,16 +255,86 @@ struct Planes {
 #endif
 }
 
+// pgr3-nx round 2 (2026-12-30): also under PGR3_S7_NEON, the standalone test's PC build with simde's NEON names
+// (tools/r2_native_test), so that sub_82233480's native (pgr3_hand_main5.h) and its test use this very scan.
+#if defined(__aarch64__) || defined(PGR3_S7_NEON)
+#if defined(PGR3_S7_NEON_ALIASES)
+#include PGR3_S7_NEON_ALIASES
+#endif
+#include "cpu/hot/pgr3_hand_cull.h"  // pgr3-nx perf slice 6 (2026-12-29): Cols, FirstVisible (the lists' scan)
+
+// The scan's planes: plane k's words as LoadPlanes read them; s7: the second list's v114 (or null).
+[[gnu::always_inline]] inline Cols MakeCols(const Planes& f, const uint32_t* s7) {
+  Cols k;
+  for (int i = 0; i < 6; ++i) SetPlane(k, i, f.w[i]);
+  k.s = s7 ? vreinterpretq_f32_u32(vld1q_u32(s7)) : vdupq_n_f32(0.0f);
+  return k;
+}
+
+// pgr3-nx round 2 (2026-12-30): pgr3_cull_stats' counts, a row a list (0, 1: this native's two; 2, 3, 4: sub_82233480's
+// three), the main thread's only (both culls run there), and its line every 512 calls of the two natives together.
+inline CullStat g_cull_stat[5];
+inline uint32_t g_cull_calls;
+inline void CullCounted() {
+  if (++g_cull_calls % 512u != 0u) return;
+#if defined(REXLOG_INFO)
+  const CullStat* t = g_cull_stat;
+  REXLOG_INFO("[pgr3 cull] {} calls; entries / 16-entry groups tested / dismissed / visible: 82233B40 lists 1, 2: {} {} {} {}, "
+              "{} {} {} {}; 82233480 lists 1, 2, 3: {} {} {} {}, {} {} {} {}, {} {} {} {}",
+              g_cull_calls, t[0].entries, t[0].groups, t[0].out, t[0].visible, t[1].entries, t[1].groups, t[1].out,
+              t[1].visible, t[2].entries, t[2].groups, t[2].out, t[2].visible, t[3].entries, t[3].groups, t[3].out,
+              t[3].visible, t[4].entries, t[4].groups, t[4].out, t[4].visible);
+#endif
+}
+// The scan of one list as the switches ask: with the group test in front (gp not null) or entry by entry; the early skip or
+// not (in-run A/B 3602).
+template <bool kSeventh>
+[[gnu::always_inline]] inline int32_t ScanList(const Cols& cols, const GroupPlanes* gp, bool early, uint8_t* base, uint32_t list,
+                                               int32_t i, int32_t n, CullStat* st) {
+  if (gp)
+    return early ? FirstVisibleGrouped<kSeventh, true>(cols, *gp, base, list, i, n, st)
+                 : FirstVisibleGrouped<kSeventh, false>(cols, *gp, base, list, i, n, st);
+  return early ? FirstVisible<kSeventh, true>(cols, base, list, i, n) : FirstVisible<kSeventh, false>(cols, base, list, i, n);
+}
+#if defined(PGR3_S7_NEON_ALIASES)
+#include PGR3_S7_NEON_UNALIASES
+#endif
+#endif
+
+// pgr3-nx round 2 (2026-12-30): the two culls' switches, read once a call (banjo_hot_guest.cpp): kCullGroups the group test
+// (pgr3_cull_groups, and not in-run A/B 3801's off half), kCullStats the counts (pgr3_cull_stats).
+inline constexpr int kCullGroups = 1, kCullStats = 2;
+inline constexpr int kAbNoGroups = 3801;
+int CullMode();
+
+// pgr3-nx perf slice 6 (2026-12-29): in-run A/B targets, read once a call. 3600: the native declines (the machine copy runs;
+// in this build the copy is compiled as a cold function, so this half overstates the copy's cost). 3601: the lists tested an
+// entry at a time as the 2026-12-02 native did (Outside). 3602: the scan without its early skip of planes 4 and 5.
+inline constexpr int kAbCopy = 3600;
+inline constexpr int kAbPerEntry = 3601;
+inline constexpr int kAbNoEarly = 3602;
+
 template <class C, class S>
 inline bool Native(PPCContext& __restrict ctx, uint8_t* base, S& s) {
   if (!On(kN82233B40)) [[unlikely]] return false;
+  const int ab = ::banjo::renut_gpu::g_ab_off_plain;
+  if (ab == kAbCopy) [[unlikely]] return false;
+#if defined(__aarch64__)
+  const bool batched = ab != kAbPerEntry;
+  const bool early = ab != kAbNoEarly;
+  const int mode = CullMode();  // pgr3-nx round 2 (2026-12-30): the group test and the counts
+  const bool grouped = (mode & kCullGroups) != 0 && ab != kAbNoGroups;
+  CullStat* const st = (mode & kCullStats) != 0 ? g_cull_stat : nullptr;
+#else
+  constexpr bool batched = false;
+#endif
   using pgr3::LdB;
   using pgr3::LdH;
   using pgr3::LdW;
-  const uint64_t r25 = ctx.r3.u64;
+  const uint64_t r25 = ctx.r3.u64;    // mr r25,r3
   const uint32_t sp0 = ctx.r1.u32;
   const uint32_t save = sp0 - 64u;    // r12 of __savevmx_114 / __restvmx_114
-  const uint32_t sp1 = sp0 - 512u;
+  const uint32_t sp1 = sp0 - 512u;    // stwu r1,-512(r1)
   s.Hand(kN82233B40, 1);
 
   // __savevmx_114: v114..v127 at (r12 - 224 + 16 k) & ~15, carded as the member's stores are.
@@ -295,11 +377,29 @@ inline bool Native(PPCContext& __restrict ctx, uint8_t* base, S& s) {
         pgr3::Prefetch(base, b1 + 128u);
         pgr3::Prefetch(base, b1 + 256u);
         pgr3::Prefetch(base, b1 + 384u);
+#if defined(__aarch64__)
+        const Cols cols = MakeCols(f, nullptr);
+        const GroupPlanes gp = MakeGroupPlanes(cols);
+        if (st) st[0].entries += uint32_t(n1);
+#endif
         for (int32_t i = 0; i < n1; ++i) {
-          pgr3::Prefetch(base, b1 + 48u * uint32_t(i) + 512u);
+          if (batched) {
+#if defined(__aarch64__)
+            // The flush mode as the original sets it at every entry (no guest call between two entries of a scan).
+            ctx.fpscr.enableFlushMode();
+            const uint32_t list = LdW(base, r29 + 4u);
+            i = ScanList<false>(cols, grouped ? &gp : nullptr, early, base, list, i, n1, st);
+            if (i >= n1) break;
+            if (st) ++st[0].visible;
+#endif
+          } else {
+            pgr3::Prefetch(base, b1 + 48u * uint32_t(i) + 512u);
+          }
           const uint32_t obj = LdW(base, r29 + 4u) + 48u * uint32_t(i);  // the list is reloaded every entry
-          ctx.fpscr.enableFlushMode();
-          if (Outside(f, base, obj & ~15u, (obj + 16u) & ~15u, nullptr)) continue;
+          if (!batched) {
+            ctx.fpscr.enableFlushMode();
+            if (Outside(f, base, obj & ~15u, (obj + 16u) & ~15u, nullptr)) continue;
+          }
           const uint32_t p = LdW(base, obj + 32u);
           uint64_t r6 = 0;
           const uint32_t h38 = LdH(base, p + 38u);
@@ -331,7 +431,7 @@ inline bool Native(PPCContext& __restrict ctx, uint8_t* base, S& s) {
   ctx.fpscr.disableFlushMode();
   double f0 = double(REX_LOAD_D_F32(ctx.r3.u32, 0));
   const uint32_t b2 = LdW(base, r29 + 20u);
-  if (!pgr3wm::W64(s, base, sp1 + 112u, uint64_t(r10))) [[unlikely]] return true;
+  if (!pgr3wm::W64(s, base, sp1 + 112u, uint64_t(r10))) [[unlikely]] return true;  // std r10,112(r1)
   PPCRegister f5, f6, f7, f8, f9, f10, f11, f12, f13;
   f13.u64 = uint64_t(r10);
   f12.f64 = double(f13.s64);  // fcfid
@@ -382,11 +482,28 @@ inline bool Native(PPCContext& __restrict ctx, uint8_t* base, S& s) {
         pgr3::Prefetch(base, b2p + 128u);
         pgr3::Prefetch(base, b2p + 256u);
         pgr3::Prefetch(base, b2p + 384u);
+#if defined(__aarch64__)
+        const Cols cols = MakeCols(f, s7);
+        const GroupPlanes gp = MakeGroupPlanes(cols);
+        if (st) st[1].entries += uint32_t(n2);
+#endif
         for (int32_t i = 0; i < n2; ++i) {
-          pgr3::Prefetch(base, b2p + 48u * uint32_t(i) + 512u);
+          if (batched) {
+#if defined(__aarch64__)
+            ctx.fpscr.enableFlushMode();
+            const uint32_t list = LdW(base, r29 + 20u);
+            i = ScanList<true>(cols, grouped ? &gp : nullptr, early, base, list, i, n2, st ? st + 1 : nullptr);
+            if (i >= n2) break;
+            if (st) ++st[1].visible;
+#endif
+          } else {
+            pgr3::Prefetch(base, b2p + 48u * uint32_t(i) + 512u);
+          }
           const uint32_t obj = LdW(base, r29 + 20u) + 48u * uint32_t(i);
-          ctx.fpscr.enableFlushMode();
-          if (Outside(f, base, obj & ~15u, (obj + 16u) & ~15u, s7)) continue;
+          if (!batched) {
+            ctx.fpscr.enableFlushMode();
+            if (Outside(f, base, obj & ~15u, (obj + 16u) & ~15u, s7)) continue;
+          }
           const uint32_t q = LdW(base, obj + 32u);
           if (!pgr3wm::W32(s, base, sp1 + 116u, q)) [[unlikely]] return true;
           if (!put) {
@@ -404,6 +521,9 @@ inline bool Native(PPCContext& __restrict ctx, uint8_t* base, S& s) {
     }
   }
 
+#if defined(__aarch64__)
+  if (st) CullCounted();
+#endif
   // __restvmx_114 and the return: v114..v127 from the save area, r1 back.
   ctx.r1.u32 = sp0;
   {
