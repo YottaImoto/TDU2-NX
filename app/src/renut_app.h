@@ -25,6 +25,7 @@
 #include "profiler/profiler.h"
 #include "profiler/profiler_overlay.h"
 #include "game_menu.h"  // blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R, F8)
+#include "tdu2_m04_convert.h"  // tdu2-nx 1.1.1: disc 2010 TestDrive2_DLL.xex -> Mandatory 04 at load
 #include "shader_prep_screen.h"  // S4ep2-XBLA-nx: the "Preparing shaders" screen (s4ep2_prepare_shaders_list)
 #include "me/me_native_system.h"
 // banjo-nx (2026-10-16): Renut's Direct3D-level renderer, the boot choice banjo_renderer = "renut"
@@ -195,6 +196,7 @@ public:
     // when config.graphics is empty).
     void OnPreSetup(rex::RuntimeConfig& config) override {
         banjo::ApplyMasterSwitches();
+        tdu2::m04_convert::Install();  // tdu2-nx 1.1.1: convert disc 2010 TestDrive2_DLL.xex -> Mandatory 04 at load
 #if REX_PLATFORM_SWITCH
         // Before the Vulkan device exists (the graphics system creates it after this). Mesa's own disk cache
         // (fossilize file on the SD card) duplicates the renderer's pipeline cache file, and on the console its
